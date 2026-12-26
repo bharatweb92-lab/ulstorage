@@ -3,6 +3,7 @@ package com.teledrive.my.data
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Base64
+import android.security.keystore.KeyGenParameterSpec
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKeys
 import com.teledrive.my.BuildConfig
@@ -53,7 +54,15 @@ class SettingsStore(context: Context) {
 
     private fun createPrefs(context: Context): SharedPreferences {
         return try {
-            val masterKeyAlias = MasterKeys.getOrCreate("myteledrive_master_key")
+            val keyGenSpec = KeyGenParameterSpec.Builder(
+                "myteledrive_master_key",
+                KeyGenParameterSpec.PURPOSE_ENCRYPT or KeyGenParameterSpec.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyGenParameterSpec.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyGenParameterSpec.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+            val masterKeyAlias = MasterKeys.getOrCreate(keyGenSpec)
             EncryptedSharedPreferences.create(
                 "myteledrive_secure_settings",
                 masterKeyAlias,
