@@ -1,0 +1,10 @@
+# Copy this file to local.properties and fill in your personal values from https://my.telegram.org
+# DO NOT commit local.properties to Git!
+# Note: You can also leave these blank and enter them directly inside the app's Login / Settings screen.
+
+# sdk.dir=/path/to/Android/Sdk
+TELEGRAM_API_ID=
+TELEGRAM_API_HASH=
+TELEGRAM_PHONE=
+# Optional: leave blank to auto-find or auto-create a private channel named "My TeleDrive"
+TELEGRAM_CHANNEL=

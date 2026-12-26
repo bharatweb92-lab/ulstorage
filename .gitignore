@@ -1,0 +1,24 @@
+# Gradle & build artifacts
+.gradle/
+**/build/
+**/.gradle/
+**/captures/
+**/.externalNativeBuild/
+**/.cxx/
+**/*.apk
+**/*.aab
+**/*.ap_
+**/*.dex
+
+# Local config & SECRETS (NEVER commit credentials!)
+local.properties
+**/local.properties
+*.jks
+*.keystore
+signing.properties
+
+# Android Studio / IntelliJ
+.idea/
+**/*.iml
+.DS_Store
+Thumbs.db
