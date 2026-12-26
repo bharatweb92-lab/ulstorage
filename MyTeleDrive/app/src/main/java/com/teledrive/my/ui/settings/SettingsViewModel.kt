@@ -9,6 +9,10 @@ import androidx.lifecycle.viewModelScope
 import com.teledrive.my.MyTeleDriveApp
 import com.teledrive.my.data.ChannelOption
 import com.teledrive.my.data.FileUtils
+import com.teledrive.my.data.FolderScanSummary
+import com.teledrive.my.data.FullBackupScanner
+import com.teledrive.my.data.PhoneScanResult
+import com.teledrive.my.worker.UploadWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,7 +39,24 @@ data class SettingsUiState(
     val hasEncryptionPassword: Boolean = false,
     val availableChannels: List<ChannelOption> = emptyList(),
     val isLoadingChannels: Boolean = false,
-    val isResyncing: Boolean = false
+    val isResyncing: Boolean = false,
+    // Full-Phone Backup (v2.0)
+    val hasAllFilesAccess: Boolean = false,
+    val fullBackupEnabled: Boolean = false,
+    val fullBackupPaused: Boolean = false,
+    val chargingOnly: Boolean = false,
+    val backupIntervalMinutes: Long = 60L,
+    val maxBackupFileSizeMb: Int = 0,
+    val lastBackupLabel: String = "Never",
+    val backupPhotosEnabled: Boolean = true,
+    val backupVideosEnabled: Boolean = true,
+    val backupWhatsappEnabled: Boolean = true,
+    val backupDownloadsEnabled: Boolean = true,
+    val backupDocsEnabled: Boolean = true,
+    val backupCustomFoldersEnabled: Boolean = false,
+    val excludedFolders: Set<String> = emptySet(),
+    val isScanningPhone: Boolean = false,
+    val scanResult: PhoneScanResult? = null
 )
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -64,32 +85,193 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             val cacheBytes = withContext(Dispatchers.IO) {
                 FileUtils.getCacheSizeBytes(app)
             }
-            _uiState.value = SettingsUiState(
-                maskedApiId = prefs.maskedApiId(),
-                apiIdRaw = if (prefs.apiId > 0) prefs.apiId.toString() else "",
-                apiHashRaw = prefs.apiHash,
-                configuredChannel = prefs.configuredChannel,
-                channelTitle = prefs.channelTitle.ifBlank { "My TeleDrive (auto)" },
-                channelId = prefs.channelId,
-                userLabel = telegram.currentUserLabel.value,
-                wifiOnly = prefs.wifiOnly,
-                autoBackupEnabled = prefs.autoBackupEnabled,
-                backupFolderName = prefs.backupFolderName.ifBlank {
-                    if (prefs.backupFolderUri != null) "Selected folder" else "None selected"
-                },
-                cacheSizeLabel = FileUtils.formatSize(cacheBytes),
-                encryptionEnabled = prefs.encryptionEnabled,
-                hasEncryptionPassword = prefs.encryptionPassword.isNotBlank()
-            )
+            val lastTime = prefs.lastBackupTime
+            val lastLabel = if (lastTime > 0L) FileUtils.formatDate(lastTime) else "Never"
+            _uiState.update { current ->
+                current.copy(
+                    maskedApiId = prefs.maskedApiId(),
+                    apiIdRaw = if (prefs.apiId > 0) prefs.apiId.toString() else "",
+                    apiHashRaw = prefs.apiHash,
+                    configuredChannel = prefs.configuredChannel,
+                    channelTitle = prefs.channelTitle.ifBlank { "My TeleDrive (auto)" },
+                    channelId = prefs.channelId,
+                    userLabel = telegram.currentUserLabel.value,
+                    wifiOnly = prefs.wifiOnly,
+                    autoBackupEnabled = prefs.autoBackupEnabled,
+                    backupFolderName = prefs.backupFolderName.ifBlank {
+                        if (prefs.backupFolderUri != null) "Selected folder" else "None selected"
+                    },
+                    cacheSizeLabel = FileUtils.formatSize(cacheBytes),
+                    encryptionEnabled = prefs.encryptionEnabled,
+                    hasEncryptionPassword = prefs.encryptionPassword.isNotBlank(),
+                    hasAllFilesAccess = FullBackupScanner.hasAllFilesAccess(),
+                    fullBackupEnabled = prefs.fullBackupEnabled,
+                    fullBackupPaused = prefs.fullBackupPaused,
+                    chargingOnly = prefs.chargingOnly,
+                    backupIntervalMinutes = prefs.backupIntervalMinutes,
+                    maxBackupFileSizeMb = prefs.maxBackupFileSizeMb,
+                    lastBackupLabel = lastLabel,
+                    backupPhotosEnabled = prefs.backupPhotosEnabled,
+                    backupVideosEnabled = prefs.backupVideosEnabled,
+                    backupWhatsappEnabled = prefs.backupWhatsappEnabled,
+                    backupDownloadsEnabled = prefs.backupDownloadsEnabled,
+                    backupDocsEnabled = prefs.backupDocsEnabled,
+                    backupCustomFoldersEnabled = prefs.backupCustomFoldersEnabled,
+                    excludedFolders = prefs.excludedFolders
+                )
+            }
         }
     }
 
     fun setWifiOnly(enabled: Boolean) {
         prefs.wifiOnly = enabled
         _uiState.update { it.copy(wifiOnly = enabled) }
-        if (prefs.autoBackupEnabled) {
+        if (prefs.autoBackupEnabled || prefs.fullBackupEnabled) {
             app.schedulePeriodicBackup()
         }
+    }
+
+    fun setFullBackupEnabled(enabled: Boolean) {
+        if (enabled && !FullBackupScanner.hasAllFilesAccess()) {
+            _messages.tryEmit("Tap \"Grant All Files Access\" first")
+            return
+        }
+        prefs.fullBackupEnabled = enabled
+        if (enabled) prefs.fullBackupPaused = false
+        _uiState.update { it.copy(fullBackupEnabled = enabled, fullBackupPaused = prefs.fullBackupPaused) }
+        if (enabled) {
+            app.schedulePeriodicBackup()
+            _messages.tryEmit("Full-Phone Backup enabled! Tap \"Scan Phone & Preview\" to start.")
+        } else {
+            UploadWorker.cancelPendingBackups(app)
+            if (!prefs.autoBackupEnabled) app.cancelPeriodicBackup()
+            _messages.tryEmit("Full-Phone Backup turned off")
+        }
+    }
+
+    fun toggleFullBackupPaused() {
+        val next = !prefs.fullBackupPaused
+        prefs.fullBackupPaused = next
+        _uiState.update { it.copy(fullBackupPaused = next) }
+        if (next) {
+            UploadWorker.cancelPendingBackups(app)
+            _messages.tryEmit("Backup paused")
+        } else {
+            app.triggerImmediateBackupCheck()
+            _messages.tryEmit("Backup resumed")
+        }
+    }
+
+    fun setChargingOnly(enabled: Boolean) {
+        prefs.chargingOnly = enabled
+        _uiState.update { it.copy(chargingOnly = enabled) }
+        if (prefs.autoBackupEnabled || prefs.fullBackupEnabled) {
+            app.schedulePeriodicBackup()
+        }
+    }
+
+    fun setBackupIntervalMinutes(minutes: Long) {
+        prefs.backupIntervalMinutes = minutes
+        _uiState.update { it.copy(backupIntervalMinutes = minutes) }
+        if (prefs.fullBackupEnabled) {
+            app.schedulePeriodicBackup()
+        }
+    }
+
+    fun setMaxBackupFileSizeMb(mb: Int) {
+        prefs.maxBackupFileSizeMb = mb
+        _uiState.update { it.copy(maxBackupFileSizeMb = mb) }
+    }
+
+    fun setCategoryEnabled(category: String, enabled: Boolean) {
+        when (category) {
+            "photos" -> {
+                prefs.backupPhotosEnabled = enabled
+                _uiState.update { it.copy(backupPhotosEnabled = enabled) }
+            }
+            "videos" -> {
+                prefs.backupVideosEnabled = enabled
+                _uiState.update { it.copy(backupVideosEnabled = enabled) }
+            }
+            "whatsapp" -> {
+                prefs.backupWhatsappEnabled = enabled
+                _uiState.update { it.copy(backupWhatsappEnabled = enabled) }
+            }
+            "downloads" -> {
+                prefs.backupDownloadsEnabled = enabled
+                _uiState.update { it.copy(backupDownloadsEnabled = enabled) }
+            }
+            "docs" -> {
+                prefs.backupDocsEnabled = enabled
+                _uiState.update { it.copy(backupDocsEnabled = enabled) }
+            }
+            "custom" -> {
+                prefs.backupCustomFoldersEnabled = enabled
+                _uiState.update { it.copy(backupCustomFoldersEnabled = enabled) }
+            }
+        }
+    }
+
+    fun toggleFolderExcluded(folder: String) {
+        val current = HashSet(prefs.excludedFolders)
+        if (!current.add(folder)) {
+            current.remove(folder)
+        }
+        prefs.excludedFolders = current
+        _uiState.update { it.copy(excludedFolders = current) }
+    }
+
+    fun scanPhonePreview() {
+        if (!FullBackupScanner.hasAllFilesAccess()) {
+            _messages.tryEmit("Please grant All Files Access first")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isScanningPhone = true, scanResult = null) }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    FullBackupScanner.scanPhone(prefs, dao, includeAlreadyBackedUp = false)
+                }
+            }.onSuccess { result ->
+                _uiState.update { it.copy(isScanningPhone = false, scanResult = result) }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isScanningPhone = false) }
+                _messages.tryEmit("Scan failed: ${err.message ?: "Error"}")
+            }
+        }
+    }
+
+    fun clearScanPreview() {
+        _uiState.update { it.copy(scanResult = null) }
+    }
+
+    fun startFullBackupFromPreview() {
+        val result = _uiState.value.scanResult ?: return
+        val excluded = prefs.excludedFolders
+        val toQueue = result.items.filter { it.relativeFolder !in excluded }
+        if (toQueue.isEmpty()) {
+            _messages.tryEmit("No files selected to back up")
+            clearScanPreview()
+            return
+        }
+        prefs.fullBackupEnabled = true
+        prefs.fullBackupPaused = false
+        app.schedulePeriodicBackup()
+        viewModelScope.launch(Dispatchers.IO) {
+            for (item in toQueue) {
+                UploadWorker.enqueueFromLocalFile(
+                    context = app,
+                    file = item.file,
+                    displayName = item.file.name,
+                    isAutoBackup = true,
+                    fingerprint = item.fingerprint,
+                    folderName = item.relativeFolder
+                )
+            }
+            prefs.lastBackupTime = System.currentTimeMillis()
+        }
+        _uiState.update { it.copy(fullBackupEnabled = true, fullBackupPaused = false, scanResult = null) }
+        _messages.tryEmit("Queued ${toQueue.size} files for Full-Phone Backup!")
     }
 
     fun setAutoBackupEnabled(enabled: Boolean) {

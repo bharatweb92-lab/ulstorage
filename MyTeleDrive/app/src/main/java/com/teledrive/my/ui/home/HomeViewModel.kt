@@ -65,8 +65,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedFilter = MutableStateFlow(FileFilterChip.ALL)
     val selectedFilter: StateFlow<FileFilterChip> = _selectedFilter.asStateFlow()
 
+    private val _selectedFolder = MutableStateFlow<String?>(null)
+    val selectedFolder: StateFlow<String?> = _selectedFolder.asStateFlow()
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    val cloudFolders: StateFlow<List<String>> = dao.observeFolders()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val files: StateFlow<List<TeleFile>> = _searchQuery
         .flatMapLatest { q ->
@@ -146,8 +152,24 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _externalIntent = MutableSharedFlow<Intent>(extraBufferCapacity = 2)
     val externalIntent = _externalIntent.asSharedFlow()
 
-    // Lightweight thumbnail prefetch limiter for Gallery grid
-    private val prefetchSemaphore = Semaphore(3)
+    private val _photoThumbPaths = MutableStateFlow<Map<Long, String>>(emptyMap())
+    val photoThumbPaths: StateFlow<Map<Long, String>> = _photoThumbPaths.asStateFlow()
+
+    private val _isBackupPaused = MutableStateFlow(prefs.fullBackupPaused)
+    val isBackupPaused: StateFlow<Boolean> = _isBackupPaused.asStateFlow()
+
+    val backupQueueCount: StateFlow<Int> = workManager
+        .getWorkInfosByTagFlow(UploadWorker.TAG_BACKUP_UPLOAD)
+        .map { list ->
+            list.count { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    // Fast 2-tier prefetch limiter: thumbnails (priority 20) + full-res (priority 4)
+    private val thumbSemaphore = Semaphore(6)
+    private val prefetchSemaphore = Semaphore(4)
+    private val neighborSemaphore = Semaphore(3)
+    private val thumbingIds = Collections.synchronizedSet(mutableSetOf<Long>())
     private val prefetchingIds = Collections.synchronizedSet(mutableSetOf<Long>())
 
     init {
@@ -168,6 +190,31 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectFilter(filter: FileFilterChip) {
         _selectedFilter.value = filter
+        _selectedFolder.value = null
+    }
+
+    fun selectFolder(folder: String?) {
+        _selectedFolder.value = folder
+        if (folder != null) {
+            _selectedFilter.value = FileFilterChip.ALL
+        }
+    }
+
+    fun toggleBackupPaused() {
+        val next = !prefs.fullBackupPaused
+        prefs.fullBackupPaused = next
+        _isBackupPaused.value = next
+        if (next) {
+            UploadWorker.cancelPendingBackups(app)
+            _messages.tryEmit("Full-phone backup paused")
+        } else {
+            app.triggerImmediateBackupCheck()
+            _messages.tryEmit("Full-phone backup resumed")
+        }
+    }
+
+    fun refreshBackupPausedState() {
+        _isBackupPaused.value = prefs.fullBackupPaused
     }
 
     fun updateSearchQuery(query: String) {
@@ -220,6 +267,27 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         if (file.status != FileStatus.DONE || file.isEncrypted) return
         if (CryptoHelper.isEncryptedFileName(file.fileName)) return
         if (!file.localPath.isNullOrBlank() && File(file.localPath).exists()) return
+
+        // Tier 1: Ultra-fast tiny Telegram thumbnail (~15-35 KB)
+        if (!_photoThumbPaths.value.containsKey(file.id) && thumbingIds.add(file.id)) {
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    thumbSemaphore.withPermit {
+                        if (!telegram.awaitReady(timeoutMs = 12_000L)) return@withPermit
+                        val thumb = telegram.downloadThumbnail(file.messageId, priority = 20)
+                        if (thumb != null && thumb.exists()) {
+                            _photoThumbPaths.value = _photoThumbPaths.value + (file.id to thumb.absolutePath)
+                        }
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    thumbingIds.remove(file.id)
+                }
+            }
+        }
+
+        // Tier 2: Background full-res prefetch for instant tap-to-open (photos only, not huge videos)
+        if (FileUtils.categorize(file.fileName, file.mimeType) != FileCategory.PHOTO) return
         if (!prefetchingIds.add(file.id)) return
 
         viewModelScope.launch(Dispatchers.IO) {
@@ -228,7 +296,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     if (!telegram.awaitReady(timeoutMs = 15_000L)) return@withPermit
                     val cached = telegram.downloadFile(
                         remoteFileId = file.fileId,
-                        messageId = file.messageId
+                        messageId = file.messageId,
+                        priority = 4
                     )
                     if (cached.exists()) {
                         dao.updateLocalPath(file.id, cached.absolutePath)
@@ -236,6 +305,32 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (_: Exception) {
                 // Non-fatal: user can still tap to load fullscreen
+            } finally {
+                prefetchingIds.remove(file.id)
+            }
+        }
+    }
+
+    /** High-priority prefetch for adjacent images inside the fullscreen swipe gallery. */
+    fun prefetchNeighbor(file: TeleFile) {
+        if (file.status != FileStatus.DONE || file.isEncrypted) return
+        if (!file.localPath.isNullOrBlank() && File(file.localPath).exists()) return
+        if (!prefetchingIds.add(file.id)) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                neighborSemaphore.withPermit {
+                    if (!telegram.awaitReady(timeoutMs = 15_000L)) return@withPermit
+                    val cached = telegram.downloadFile(
+                        remoteFileId = file.fileId,
+                        messageId = file.messageId,
+                        priority = 16
+                    )
+                    if (cached.exists()) {
+                        dao.updateLocalPath(file.id, cached.absolutePath)
+                    }
+                }
+            } catch (_: Exception) {
             } finally {
                 prefetchingIds.remove(file.id)
             }

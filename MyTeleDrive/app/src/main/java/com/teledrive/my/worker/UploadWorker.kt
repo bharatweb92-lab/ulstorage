@@ -15,13 +15,15 @@ import com.teledrive.my.MyTeleDriveApp
 import com.teledrive.my.data.CryptoHelper
 import com.teledrive.my.data.FileStatus
 import com.teledrive.my.data.FileUtils
+import com.teledrive.my.data.FullBackupScanner
 import com.teledrive.my.data.TeleFile
 import kotlinx.coroutines.CancellationException
 import java.io.File
 
 /**
  * Uploads one file sequentially to the private Telegram channel via TDLib.
- * Uses ForegroundService (dataSync on Android 14+) so large uploads survive backgrounding.
+ * Supports folder tags ([folder:DCIM/Camera]) that survive app reinstalls,
+ * AES-256-GCM encryption, FloodWait auto-retry, and Pause checks for Full Backup.
  */
 class UploadWorker(
     appContext: Context,
@@ -45,6 +47,12 @@ class UploadWorker(
         val requestedName = inputData.getString(KEY_DISPLAY_NAME)
         val fingerprint = inputData.getString(KEY_BACKUP_FINGERPRINT)
         val isAutoBackup = inputData.getBoolean(KEY_IS_AUTO_BACKUP, false)
+        val folderName = inputData.getString(KEY_FOLDER_NAME).orEmpty()
+
+        // Respect Pause state for background auto-backup jobs
+        if (isAutoBackup && prefs.fullBackupPaused) {
+            return Result.success()
+        }
 
         var copiedTempFile: File? = null
         var encryptedTempFile: File? = null
@@ -84,7 +92,7 @@ class UploadWorker(
                 }
             }
 
-            // 3. Optional V2 AES-256-GCM encryption
+            // 3. Optional AES-256-GCM encryption
             val shouldEncrypt = prefs.encryptionEnabled && prefs.encryptionPassword.isNotBlank()
             val fileToUpload: File
             val finalFileName: String
@@ -111,20 +119,23 @@ class UploadWorker(
                         uploadDate = System.currentTimeMillis(),
                         localPath = sourceFile.absolutePath,
                         status = FileStatus.UPLOADING,
-                        isEncrypted = shouldEncrypt
+                        isEncrypted = shouldEncrypt,
+                        folderName = folderName
                     )
                 )
             } else {
                 db.updateStatus(rowId, FileStatus.UPLOADING)
             }
 
-            setForeground(createForegroundInfo(finalFileName, 0, "Connecting to Telegram..."))
+            val folderLabel = if (folderName.isNotBlank()) " • $folderName" else ""
+            setForeground(createForegroundInfo(finalFileName, 0, "Connecting to Telegram$folderLabel..."))
             setProgressAsync(
                 Data.Builder()
                     .putLong(KEY_DB_ROW_ID, rowId)
                     .putString(KEY_DISPLAY_NAME, finalFileName)
                     .putInt(KEY_PROGRESS, 0)
                     .putString(KEY_STATUS_TEXT, "Connecting...")
+                    .putBoolean(KEY_IS_AUTO_BACKUP, isAutoBackup)
                     .build()
             )
 
@@ -132,20 +143,30 @@ class UploadWorker(
             val ready = telegram.awaitReady(timeoutMs = 45_000L)
             if (!ready) {
                 db.updateStatus(rowId, FileStatus.FAILED)
-                val msg = "Please login to Telegram first"
+                val msg = "Please login to Adrive first"
                 NotificationHelper.notifyUploadFailed(applicationContext, finalFileName, msg)
                 return Result.failure(Data.Builder().putString(KEY_ERROR, msg).build())
+            }
+
+            // Build caption preserving original phone folder tag across reinstalls
+            val folderTag = FullBackupScanner.formatFolderTag(folderName)
+            val caption = buildString {
+                if (folderTag.isNotBlank()) append(folderTag)
+                if (isAutoBackup) {
+                    if (isNotEmpty()) append(" ")
+                    append("Auto-backup · $finalFileName")
+                }
             }
 
             // 6. Upload with live progress + FloodWait countdown
             var lastReportedPct = -1
             val uploaded = telegram.uploadFile(
                 file = fileToUpload,
-                caption = if (isAutoBackup) "Auto-backup · $finalFileName" else "",
+                caption = caption,
                 onProgress = { sentBytes, totalBytes, pct ->
                     if (pct != lastReportedPct || pct == 100) {
                         lastReportedPct = pct
-                        val sub = "${FileUtils.formatSize(sentBytes)} / ${FileUtils.formatSize(totalBytes)} ($pct%)"
+                        val sub = "${FileUtils.formatSize(sentBytes)} / ${FileUtils.formatSize(totalBytes)} ($pct%)$folderLabel"
                         setForegroundAsync(createForegroundInfo(finalFileName, pct, sub))
                         setProgressAsync(
                             Data.Builder()
@@ -155,6 +176,7 @@ class UploadWorker(
                                 .putLong(KEY_UPLOADED_BYTES, sentBytes)
                                 .putLong(KEY_TOTAL_BYTES, totalBytes)
                                 .putString(KEY_STATUS_TEXT, sub)
+                                .putBoolean(KEY_IS_AUTO_BACKUP, isAutoBackup)
                                 .build()
                         )
                     }
@@ -169,6 +191,7 @@ class UploadWorker(
                             .putInt(KEY_PROGRESS, lastReportedPct.coerceAtLeast(0))
                             .putLong(KEY_FLOOD_WAIT_SECONDS, secondsLeft)
                             .putString(KEY_STATUS_TEXT, status)
+                            .putBoolean(KEY_IS_AUTO_BACKUP, isAutoBackup)
                             .build()
                     )
                 }
@@ -180,7 +203,8 @@ class UploadWorker(
                 messageId = uploaded.messageId,
                 fileId = uploaded.remoteFileId,
                 status = FileStatus.DONE,
-                uploadDate = uploaded.uploadDateMillis
+                uploadDate = uploaded.uploadDateMillis,
+                folderName = folderName
             )
             if (!fingerprint.isNullOrBlank()) {
                 prefs.markFingerprintBackedUp(fingerprint)
@@ -189,7 +213,10 @@ class UploadWorker(
                 prefs.lastBackupTime = System.currentTimeMillis()
             }
 
-            NotificationHelper.notifyUploadComplete(applicationContext, finalFileName)
+            // Quietly notify for individual manual uploads (skip spamming 500 notifications on full backup)
+            if (!isAutoBackup) {
+                NotificationHelper.notifyUploadComplete(applicationContext, finalFileName)
+            }
             cleanup(copiedTempFile, encryptedTempFile)
             return Result.success()
         } catch (e: CancellationException) {
@@ -198,12 +225,13 @@ class UploadWorker(
         } catch (e: Exception) {
             if (rowId > 0L) db.updateStatus(rowId, FileStatus.FAILED)
             val errMsg = e.message ?: "Upload failed"
-            NotificationHelper.notifyUploadFailed(
-                applicationContext,
-                requestedName ?: "file",
-                errMsg
-            )
-            // Keep copied temp file so user can tap Retry on failed uploads!
+            if (!isAutoBackup) {
+                NotificationHelper.notifyUploadFailed(
+                    applicationContext,
+                    requestedName ?: "file",
+                    errMsg
+                )
+            }
             cleanup(null, encryptedTempFile)
             return Result.failure(Data.Builder().putString(KEY_ERROR, errMsg).build())
         }
@@ -240,6 +268,7 @@ class UploadWorker(
     companion object {
         const val UPLOAD_QUEUE_NAME = "myteledrive_upload_queue"
         const val TAG_UPLOAD = "upload_task"
+        const val TAG_BACKUP_UPLOAD = "backup_upload_task"
 
         const val KEY_DB_ROW_ID = "db_row_id"
         const val KEY_LOCAL_PATH = "local_path"
@@ -247,6 +276,7 @@ class UploadWorker(
         const val KEY_DISPLAY_NAME = "display_name"
         const val KEY_BACKUP_FINGERPRINT = "backup_fingerprint"
         const val KEY_IS_AUTO_BACKUP = "is_auto_backup"
+        const val KEY_FOLDER_NAME = "folder_name"
         const val KEY_PROGRESS = "progress"
         const val KEY_UPLOADED_BYTES = "uploaded_bytes"
         const val KEY_TOTAL_BYTES = "total_bytes"
@@ -260,18 +290,20 @@ class UploadWorker(
             displayName: String = file.name,
             dbRowId: Long = 0L,
             isAutoBackup: Boolean = false,
-            fingerprint: String? = null
+            fingerprint: String? = null,
+            folderName: String = ""
         ) {
             val data = Data.Builder()
                 .putString(KEY_LOCAL_PATH, file.absolutePath)
                 .putString(KEY_DISPLAY_NAME, displayName)
                 .putLong(KEY_DB_ROW_ID, dbRowId)
                 .putBoolean(KEY_IS_AUTO_BACKUP, isAutoBackup)
+                .putString(KEY_FOLDER_NAME, folderName)
                 .apply {
                     if (!fingerprint.isNullOrBlank()) putString(KEY_BACKUP_FINGERPRINT, fingerprint)
                 }
                 .build()
-            enqueue(context, data)
+            enqueue(context, data, isAutoBackup)
         }
 
         fun enqueueFromUri(
@@ -279,29 +311,36 @@ class UploadWorker(
             uri: Uri,
             displayName: String? = null,
             isAutoBackup: Boolean = false,
-            fingerprint: String? = null
+            fingerprint: String? = null,
+            folderName: String = ""
         ) {
             val data = Data.Builder()
                 .putString(KEY_SOURCE_URI, uri.toString())
                 .putBoolean(KEY_IS_AUTO_BACKUP, isAutoBackup)
+                .putString(KEY_FOLDER_NAME, folderName)
                 .apply {
                     if (!displayName.isNullOrBlank()) putString(KEY_DISPLAY_NAME, displayName)
                     if (!fingerprint.isNullOrBlank()) putString(KEY_BACKUP_FINGERPRINT, fingerprint)
                 }
                 .build()
-            enqueue(context, data)
+            enqueue(context, data, isAutoBackup)
         }
 
-        private fun enqueue(context: Context, data: Data) {
-            val request = OneTimeWorkRequestBuilder<UploadWorker>()
+        fun cancelPendingBackups(context: Context) {
+            WorkManager.getInstance(context).cancelAllWorkByTag(TAG_BACKUP_UPLOAD)
+        }
+
+        private fun enqueue(context: Context, data: Data, isBackup: Boolean) {
+            val builder = OneTimeWorkRequestBuilder<UploadWorker>()
                 .setInputData(data)
                 .addTag(TAG_UPLOAD)
-                .build()
-            // Sequential FIFO queue: uploads one file at a time
+            if (isBackup) {
+                builder.addTag(TAG_BACKUP_UPLOAD)
+            }
             WorkManager.getInstance(context).enqueueUniqueWork(
                 UPLOAD_QUEUE_NAME,
                 ExistingWorkPolicy.APPEND_OR_REPLACE,
-                request
+                builder.build()
             )
         }
     }

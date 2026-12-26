@@ -104,7 +104,7 @@ object NotificationHelper {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val n = NotificationCompat.Builder(context, CHANNEL_UPLOADS)
             .setSmallIcon(android.R.drawable.stat_sys_upload_done)
-            .setContentTitle("Uploaded to MyTeleDrive")
+            .setContentTitle("Uploaded to Adrive")
             .setContentText(fileName)
             .setAutoCancel(true)
             .setContentIntent(openAppIntent(context))

@@ -100,6 +100,57 @@ class AppPreferences(context: Context) {
         get() = prefs.getLong(KEY_LAST_BACKUP_TIME, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_BACKUP_TIME, value).apply()
 
+    // Full-Phone Backup (v2.0) settings
+    var fullBackupEnabled: Boolean
+        get() = prefs.getBoolean(KEY_FULL_BACKUP_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_FULL_BACKUP_ENABLED, value).apply()
+
+    var fullBackupPaused: Boolean
+        get() = prefs.getBoolean(KEY_FULL_BACKUP_PAUSED, false)
+        set(value) = prefs.edit().putBoolean(KEY_FULL_BACKUP_PAUSED, value).apply()
+
+    var chargingOnly: Boolean
+        get() = prefs.getBoolean(KEY_CHARGING_ONLY, false)
+        set(value) = prefs.edit().putBoolean(KEY_CHARGING_ONLY, value).apply()
+
+    /** Periodic backup interval in minutes (15, 60, 360, or 1440). */
+    var backupIntervalMinutes: Long
+        get() = prefs.getLong(KEY_BACKUP_INTERVAL_MIN, 60L)
+        set(value) = prefs.edit().putLong(KEY_BACKUP_INTERVAL_MIN, value).apply()
+
+    /** Optional max file size for auto-backup in MB (0 = no cap up to 2 GB). */
+    var maxBackupFileSizeMb: Int
+        get() = prefs.getInt(KEY_MAX_BACKUP_MB, 0)
+        set(value) = prefs.edit().putInt(KEY_MAX_BACKUP_MB, value).apply()
+
+    var backupPhotosEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BACKUP_CAT_PHOTOS, true)
+        set(value) = prefs.edit().putBoolean(KEY_BACKUP_CAT_PHOTOS, value).apply()
+
+    var backupVideosEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BACKUP_CAT_VIDEOS, true)
+        set(value) = prefs.edit().putBoolean(KEY_BACKUP_CAT_VIDEOS, value).apply()
+
+    var backupWhatsappEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BACKUP_CAT_WHATSAPP, true)
+        set(value) = prefs.edit().putBoolean(KEY_BACKUP_CAT_WHATSAPP, value).apply()
+
+    var backupDownloadsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BACKUP_CAT_DOWNLOADS, true)
+        set(value) = prefs.edit().putBoolean(KEY_BACKUP_CAT_DOWNLOADS, value).apply()
+
+    var backupDocsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BACKUP_CAT_DOCS, true)
+        set(value) = prefs.edit().putBoolean(KEY_BACKUP_CAT_DOCS, value).apply()
+
+    var backupCustomFoldersEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BACKUP_CAT_CUSTOM, false)
+        set(value) = prefs.edit().putBoolean(KEY_BACKUP_CAT_CUSTOM, value).apply()
+
+    var excludedFolders: Set<String>
+        get() = prefs.getStringSet(KEY_EXCLUDED_FOLDERS, emptySet()) ?: emptySet()
+        set(value) = prefs.edit().putStringSet(KEY_EXCLUDED_FOLDERS, HashSet(value)).apply()
+
     // V2: optional client-side AES-256-GCM encryption
     var encryptionEnabled: Boolean
         get() = prefs.getBoolean(KEY_ENCRYPTION_ENABLED, false)
@@ -154,6 +205,18 @@ class AppPreferences(context: Context) {
         private const val KEY_BACKUP_FOLDER_URI = "backup_folder_uri"
         private const val KEY_BACKUP_FOLDER_NAME = "backup_folder_name"
         private const val KEY_LAST_BACKUP_TIME = "last_backup_time"
+        private const val KEY_FULL_BACKUP_ENABLED = "full_backup_enabled"
+        private const val KEY_FULL_BACKUP_PAUSED = "full_backup_paused"
+        private const val KEY_CHARGING_ONLY = "charging_only"
+        private const val KEY_BACKUP_INTERVAL_MIN = "backup_interval_min"
+        private const val KEY_MAX_BACKUP_MB = "max_backup_mb"
+        private const val KEY_BACKUP_CAT_PHOTOS = "backup_cat_photos"
+        private const val KEY_BACKUP_CAT_VIDEOS = "backup_cat_videos"
+        private const val KEY_BACKUP_CAT_WHATSAPP = "backup_cat_whatsapp"
+        private const val KEY_BACKUP_CAT_DOWNLOADS = "backup_cat_downloads"
+        private const val KEY_BACKUP_CAT_DOCS = "backup_cat_docs"
+        private const val KEY_BACKUP_CAT_CUSTOM = "backup_cat_custom"
+        private const val KEY_EXCLUDED_FOLDERS = "excluded_folders"
         private const val KEY_ENCRYPTION_ENABLED = "encryption_enabled"
         private const val KEY_ENCRYPTION_PASSWORD = "encryption_password"
         private const val KEY_BACKED_UP_FINGERPRINTS = "backed_up_fingerprints"

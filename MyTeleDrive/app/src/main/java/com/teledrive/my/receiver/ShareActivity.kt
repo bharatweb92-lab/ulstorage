@@ -27,7 +27,7 @@ class ShareActivity : ComponentActivity() {
 
         val app = application as MyTeleDriveApp
         if (!app.prefs.isLoggedIn || !app.prefs.hasCredentials()) {
-            Toast.makeText(this, "Please login to MyTeleDrive first", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Please login to Adrive first", Toast.LENGTH_LONG).show()
             startActivity(Intent(this, MainActivity::class.java))
             finish()
             return
@@ -42,7 +42,7 @@ class ShareActivity : ComponentActivity() {
 
         Toast.makeText(
             this,
-            "Uploading ${uris.size} ${if (uris.size == 1) "file" else "files"} to MyTeleDrive...",
+            "Uploading ${uris.size} ${if (uris.size == 1) "file" else "files"} to Adrive...",
             Toast.LENGTH_SHORT
         ).show()
 

@@ -20,6 +20,9 @@ interface FileDao {
     )
     fun search(query: String): Flow<List<TeleFile>>
 
+    @Query("SELECT DISTINCT folderName FROM tele_files WHERE folderName != '' ORDER BY folderName ASC")
+    fun observeFolders(): Flow<List<String>>
+
     @Query("SELECT * FROM tele_files WHERE status = :status ORDER BY uploadDate DESC")
     fun observeByStatus(status: String): Flow<List<TeleFile>>
 
@@ -60,10 +63,17 @@ interface FileDao {
     suspend fun update(file: TeleFile)
 
     @Query(
-        "UPDATE tele_files SET messageId = :messageId, fileId = :fileId, status = :status, uploadDate = :uploadDate " +
+        "UPDATE tele_files SET messageId = :messageId, fileId = :fileId, status = :status, uploadDate = :uploadDate, folderName = :folderName " +
             "WHERE id = :id"
     )
-    suspend fun markDone(id: Long, messageId: Long, fileId: String, status: String = FileStatus.DONE, uploadDate: Long = System.currentTimeMillis())
+    suspend fun markDone(
+        id: Long,
+        messageId: Long,
+        fileId: String,
+        status: String = FileStatus.DONE,
+        uploadDate: Long = System.currentTimeMillis(),
+        folderName: String = ""
+    )
 
     @Query("UPDATE tele_files SET status = :status WHERE id = :id")
     suspend fun updateStatus(id: Long, status: String)

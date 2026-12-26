@@ -1,6 +1,9 @@
 package com.teledrive.my.ui.viewer
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,7 +72,9 @@ import java.io.File
 fun FileViewerScreen(
     file: TeleFile,
     galleryImages: List<TeleFile>,
+    photoThumbPaths: Map<Long, String>,
     onResolveFile: suspend (TeleFile, (Int) -> Unit) -> Result<File>,
+    onPrefetchNeighbor: (TeleFile) -> Unit,
     onDownload: (TeleFile) -> Unit,
     onShare: (TeleFile) -> Unit,
     onOpenExternal: (TeleFile) -> Unit,
@@ -80,6 +85,7 @@ fun FileViewerScreen(
 
     var activeFile by remember(file.id) { mutableStateOf(file) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showChrome by remember { mutableStateOf(true) }
 
     val isPhoto = FileUtils.categorize(file.fileName, file.mimeType) == FileCategory.PHOTO &&
         galleryImages.isNotEmpty()
@@ -113,88 +119,97 @@ fun FileViewerScreen(
     Scaffold(
         containerColor = if (isPhoto || category == FileCategory.VIDEO) Color.Black else TgBackground,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = topBg,
-                    titleContentColor = Color.White
-                ),
-                navigationIcon = {
-                    IconButton(onClick = onClose) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White
-                        )
-                    }
-                },
-                title = {
-                    Column {
-                        Text(
-                            text = activeFile.fileName.removeSuffix(".enc"),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val subtitle = if (isPhoto) {
-                            val idx = galleryImages.indexOfFirst { it.id == activeFile.id }.coerceAtLeast(0) + 1
-                            "${idx} / ${galleryImages.size}  •  ${FileUtils.formatSize(activeFile.fileSize)}"
-                        } else {
-                            FileUtils.formatSize(activeFile.fileSize)
+            AnimatedVisibility(
+                visible = !isPhoto || showChrome,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = topBg,
+                        titleContentColor = Color.White
+                    ),
+                    navigationIcon = {
+                        IconButton(onClick = onClose) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                tint = Color.White
+                            )
                         }
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.72f),
-                            maxLines = 1
-                        )
+                    },
+                    title = {
+                        Column {
+                            Text(
+                                text = activeFile.fileName.removeSuffix(".enc"),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val subtitle = if (isPhoto) {
+                                val idx = galleryImages.indexOfFirst { it.id == activeFile.id }.coerceAtLeast(0) + 1
+                                "$idx / ${galleryImages.size}  •  ${FileUtils.formatSize(activeFile.fileSize)}"
+                            } else {
+                                FileUtils.formatSize(activeFile.fileSize)
+                            }
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.72f),
+                                maxLines = 1
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { onOpenExternal(activeFile) }) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = "Open with external app",
+                                tint = Color.White
+                            )
+                        }
+                        IconButton(onClick = { onDownload(activeFile) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = "Download",
+                                tint = Color.White
+                            )
+                        }
+                        IconButton(onClick = { onShare(activeFile) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = "Share",
+                                tint = Color.White
+                            )
+                        }
+                        IconButton(onClick = { showDeleteConfirm = true }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = "Delete",
+                                tint = TgError
+                            )
+                        }
                     }
-                },
-                actions = {
-                    IconButton(onClick = { onOpenExternal(activeFile) }) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = "Open with external app",
-                            tint = Color.White
-                        )
-                    }
-                    IconButton(onClick = { onDownload(activeFile) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Download,
-                            contentDescription = "Download",
-                            tint = Color.White
-                        )
-                    }
-                    IconButton(onClick = { onShare(activeFile) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Share,
-                            contentDescription = "Share",
-                            tint = Color.White
-                        )
-                    }
-                    IconButton(onClick = { showDeleteConfirm = true }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Delete,
-                            contentDescription = "Delete",
-                            tint = TgError
-                        )
-                    }
-                }
-            )
+                )
+            }
         }
     ) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(if (isPhoto) androidx.compose.foundation.layout.PaddingValues(0.dp) else innerPadding)
         ) {
             if (isPhoto) {
                 val startIdx = galleryImages.indexOfFirst { it.id == file.id }.coerceAtLeast(0)
                 ImageGalleryPager(
                     images = galleryImages,
                     initialIndex = startIdx,
+                    photoThumbPaths = photoThumbPaths,
                     onResolveFile = onResolveFile,
-                    onActiveImageChanged = { activeFile = it }
+                    onPrefetchNeighbor = onPrefetchNeighbor,
+                    onActiveImageChanged = { activeFile = it },
+                    onSingleTap = { showChrome = !showChrome }
                 )
             } else {
                 when {

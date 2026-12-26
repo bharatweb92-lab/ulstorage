@@ -33,5 +33,6 @@ data class TeleFile(
     val status: String = FileStatus.UPLOADING,
     val isEncrypted: Boolean = false,
     val partNo: Int = 1,
-    val totalParts: Int = 1
+    val totalParts: Int = 1,
+    val folderName: String = ""
 )

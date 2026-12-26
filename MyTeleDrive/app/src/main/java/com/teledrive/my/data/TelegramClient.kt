@@ -1,6 +1,8 @@
 package com.teledrive.my.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.util.Log
 import io.github.tdlibandroid.ktx.TdClient
 import io.github.tdlibandroid.ktx.TdException
@@ -537,6 +539,7 @@ class TelegramClient(
                 val doc = content.document
                 val size = maxOf(doc.document.expectedSize, doc.document.size)
                 val name = doc.fileName.ifBlank { "document_${msg.id}" }
+                val folder = FullBackupScanner.parseFolderTag(content.caption?.text)
                 TeleFile(
                     messageId = msg.id,
                     fileId = doc.document.remote?.id.orEmpty(),
@@ -546,13 +549,15 @@ class TelegramClient(
                     uploadDate = dateMillis,
                     localPath = doc.document.local?.path?.takeIf { it.isNotBlank() && File(it).exists() },
                     status = FileStatus.DONE,
-                    isEncrypted = CryptoHelper.isEncryptedFileName(name)
+                    isEncrypted = CryptoHelper.isEncryptedFileName(name),
+                    folderName = folder
                 )
             }
             is TdApi.MessagePhoto -> {
                 val best = content.photo.sizes.maxByOrNull { it.width * it.height } ?: return null
                 val size = maxOf(best.photo.expectedSize, best.photo.size)
                 val name = "photo_${msg.id}.jpg"
+                val folder = FullBackupScanner.parseFolderTag(content.caption?.text)
                 TeleFile(
                     messageId = msg.id,
                     fileId = best.photo.remote?.id.orEmpty(),
@@ -561,13 +566,15 @@ class TelegramClient(
                     mimeType = "image/jpeg",
                     uploadDate = dateMillis,
                     localPath = best.photo.local?.path?.takeIf { it.isNotBlank() && File(it).exists() },
-                    status = FileStatus.DONE
+                    status = FileStatus.DONE,
+                    folderName = folder
                 )
             }
             is TdApi.MessageVideo -> {
                 val v = content.video
                 val size = maxOf(v.video.expectedSize, v.video.size)
                 val name = v.fileName.ifBlank { "video_${msg.id}.mp4" }
+                val folder = FullBackupScanner.parseFolderTag(content.caption?.text)
                 TeleFile(
                     messageId = msg.id,
                     fileId = v.video.remote?.id.orEmpty(),
@@ -576,13 +583,15 @@ class TelegramClient(
                     mimeType = v.mimeType.ifBlank { "video/mp4" },
                     uploadDate = dateMillis,
                     localPath = v.video.local?.path?.takeIf { it.isNotBlank() && File(it).exists() },
-                    status = FileStatus.DONE
+                    status = FileStatus.DONE,
+                    folderName = folder
                 )
             }
             is TdApi.MessageAudio -> {
                 val a = content.audio
                 val size = maxOf(a.audio.expectedSize, a.audio.size)
                 val name = a.fileName.ifBlank { "${a.title.ifBlank { "audio_${msg.id}" }}.mp3" }
+                val folder = FullBackupScanner.parseFolderTag(content.caption?.text)
                 TeleFile(
                     messageId = msg.id,
                     fileId = a.audio.remote?.id.orEmpty(),
@@ -591,7 +600,8 @@ class TelegramClient(
                     mimeType = a.mimeType.ifBlank { "audio/mpeg" },
                     uploadDate = dateMillis,
                     localPath = a.audio.local?.path?.takeIf { it.isNotBlank() && File(it).exists() },
-                    status = FileStatus.DONE
+                    status = FileStatus.DONE,
+                    folderName = folder
                 )
             }
             is TdApi.MessageAnimation -> {
@@ -665,10 +675,22 @@ class TelegramClient(
             label = "Upload ${file.name}",
             onTick = onFloodWait
         ) {
+            // Attach a tiny 320px JPEG thumbnail for images so Gallery loads instantly after reinstall
+            val thumbResult = if (!CryptoHelper.isEncryptedFileName(file.name) &&
+                FileUtils.categorize(file.name, FileUtils.guessMimeTypeFromName(file.name)) == FileCategory.PHOTO
+            ) {
+                createImageThumbnail(file)
+            } else {
+                null
+            }
+            val inputThumb = thumbResult?.let { (thumbFile, w, h) ->
+                TdApi.InputThumbnail(TdApi.InputFileLocal(thumbFile.absolutePath), w, h)
+            }
+
             val content = TdApi.InputMessageDocument(
                 TdApi.InputDocument(
                     TdApi.InputFileLocal(file.absolutePath),
-                    null,
+                    inputThumb,
                     true // disableContentTypeDetection so original bytes/name are preserved
                 ),
                 TdApi.FormattedText(caption, emptyArray())
@@ -737,7 +759,90 @@ class TelegramClient(
             } finally {
                 progressJob.cancel()
                 resultJob.cancel()
+                thumbResult?.first?.let { runCatching { it.delete() } }
             }
+        }
+    }
+
+    /**
+     * Generates a tiny JPEG thumbnail (max 320px) for fast Gallery previews on Telegram.
+     */
+    private fun createImageThumbnail(source: File): Triple<File, Int, Int>? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(source.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+
+        var sample = 1
+        val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+        while (maxSide / sample > 640) sample *= 2
+
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val raw = BitmapFactory.decodeFile(source.absolutePath, decodeOpts) ?: return@runCatching null
+        val scale = 320f / maxOf(raw.width, raw.height).coerceAtLeast(1)
+        val tw = (raw.width * scale).toInt().coerceIn(1, 320)
+        val th = (raw.height * scale).toInt().coerceIn(1, 320)
+        val scaled = if (scale < 1f) Bitmap.createScaledBitmap(raw, tw, th, true) else raw
+        val dir = File(context.cacheDir, "thumbs").apply { mkdirs() }
+        val thumbFile = File(dir, "thumb_${System.currentTimeMillis()}_${source.name.hashCode()}.jpg")
+        thumbFile.outputStream().use { out ->
+            scaled.compress(Bitmap.CompressFormat.JPEG, 78, out)
+        }
+        val finalW = scaled.width
+        val finalH = scaled.height
+        if (scaled !== raw) scaled.recycle()
+        raw.recycle()
+        Triple(thumbFile, finalW, finalH)
+    }.getOrNull()
+
+    /**
+     * Downloads the tiny Telegram thumbnail (usually 10-35 KB) for instant Gallery grid previews.
+     */
+    suspend fun downloadThumbnail(messageId: Long, priority: Int = 20): File? = withContext(Dispatchers.IO) {
+        if (messageId <= 0L) return@withContext null
+        val client = requireClient()
+        val (chatId, _) = ensureStorageChannel()
+        val msg = runCatching { client.send(TdApi.GetMessage(chatId, messageId)) }.getOrNull()
+            ?: return@withContext null
+
+        val thumbTdFile: TdApi.File? = when (val c = msg.content) {
+            is TdApi.MessageDocument -> c.document.thumbnail?.file
+            is TdApi.MessagePhoto -> {
+                // Pick compact medium thumbnail (~320px) for fast grid load
+                val sizes = c.photo.sizes
+                sizes.firstOrNull { maxOf(it.width, it.height) in 200..640 }?.photo
+                    ?: sizes.minByOrNull { it.width * it.height }?.photo
+            }
+            is TdApi.MessageVideo -> c.video.thumbnail?.file
+            else -> null
+        }
+
+        val target = thumbTdFile ?: return@withContext null
+        val cached = target.local?.path
+        if (target.local?.isDownloadingCompleted == true && !cached.isNullOrBlank() && File(cached).exists()) {
+            return@withContext File(cached)
+        }
+
+        val fileId = target.id
+        val done = CompletableDeferred<File?>()
+        val job = launch {
+            client.updatesOf<TdApi.UpdateFile>().collect { update ->
+                val f = update.file
+                if (f.id == fileId && f.local?.isDownloadingCompleted == true && !f.local.path.isNullOrBlank()) {
+                    done.complete(File(f.local.path))
+                }
+            }
+        }
+        try {
+            val started = runCatching {
+                client.send(TdApi.DownloadFile(fileId, priority, 0L, 0L, false))
+            }.getOrNull() ?: return@withContext null
+            if (started.local?.isDownloadingCompleted == true && !started.local.path.isNullOrBlank()) {
+                val f = File(started.local.path)
+                if (f.exists()) return@withContext f
+            }
+            withTimeoutOrNull(12_000L) { done.await() }
+        } finally {
+            job.cancel()
         }
     }
 
@@ -745,10 +850,12 @@ class TelegramClient(
 
     /**
      * Downloads a Telegram message's attached file and returns the local TDLib cached File.
+     * [priority] ranges 1 (background prefetch) .. 32 (active viewer - highest speed).
      */
     suspend fun downloadFile(
         remoteFileId: String,
         messageId: Long,
+        priority: Int = 32,
         onProgress: (downloadedBytes: Long, totalBytes: Long, percent: Int) -> Unit = { _, _, _ -> }
     ): File = withContext(Dispatchers.IO) {
         val client = requireClient()
@@ -784,7 +891,7 @@ class TelegramClient(
 
         try {
             val started = executeWithFloodWait("Download") {
-                client.send(TdApi.DownloadFile(fileId, 32, 0L, 0L, false))
+                client.send(TdApi.DownloadFile(fileId, priority.coerceIn(1, 32), 0L, 0L, false))
             }
             if (started.local?.isDownloadingCompleted == true && !started.local.path.isNullOrBlank()) {
                 val f = File(started.local.path)

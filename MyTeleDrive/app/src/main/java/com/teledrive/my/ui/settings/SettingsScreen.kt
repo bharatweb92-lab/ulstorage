@@ -1,8 +1,13 @@
 package com.teledrive.my.ui.settings
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -19,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.CloudDone
@@ -26,13 +33,23 @@ import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,18 +75,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.teledrive.my.data.FileUtils
 import com.teledrive.my.ui.theme.TgBackground
 import com.teledrive.my.ui.theme.TgDivider
 import com.teledrive.my.ui.theme.TgError
 import com.teledrive.my.ui.theme.TgPrimary
+import com.teledrive.my.ui.theme.TgSuccess
 import com.teledrive.my.ui.theme.TgSurface
+import com.teledrive.my.ui.theme.TgSurfaceVariant
 import com.teledrive.my.ui.theme.TgTextPrimary
 import com.teledrive.my.ui.theme.TgTextSecondary
+import com.teledrive.my.ui.theme.TgWarning
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,8 +103,21 @@ fun SettingsScreen(
     onLoggedOut: () -> Unit,
     viewModel: SettingsViewModel = viewModel()
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val ui by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // Refresh permission state when returning from Android "All files access" Settings
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refresh()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
 
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showCredentialsDialog by remember { mutableStateOf(false) }
@@ -163,13 +201,157 @@ fun SettingsScreen(
                 )
             }
 
-            // Auto-Backup Section
-            SectionTitle("Auto-Backup")
+            // Full-Phone Backup (v2.0) Section
+            SectionTitle("Full-Phone Backup (All Folders)")
+            SettingsCard {
+                SettingsRow(
+                    icon = Icons.Rounded.Security,
+                    title = if (ui.hasAllFilesAccess) "All Files Access Granted" else "Grant All Files Access",
+                    subtitle = if (ui.hasAllFilesAccess) {
+                        "Can scan DCIM, Pictures, Movies, Download, Documents & WhatsApp"
+                    } else {
+                        "Required to back up every folder on your phone"
+                    },
+                    iconTint = if (ui.hasAllFilesAccess) TgSuccess else TgWarning,
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            runCatching {
+                                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                                    data = Uri.parse("package:${context.packageName}")
+                                }
+                                context.startActivity(intent)
+                            }.onFailure {
+                                context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                            }
+                        }
+                    }
+                )
+                HorizontalDivider(color = TgDivider)
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.PhoneAndroid,
+                    title = "Enable Full-Phone Backup",
+                    subtitle = "Last backup: ${ui.lastBackupLabel}",
+                    checked = ui.fullBackupEnabled,
+                    onCheckedChange = viewModel::setFullBackupEnabled
+                )
+                if (ui.fullBackupEnabled) {
+                    HorizontalDivider(color = TgDivider)
+                    SettingsRow(
+                        icon = if (ui.fullBackupPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                        title = if (ui.fullBackupPaused) "Resume Backup" else "Pause Backup",
+                        subtitle = if (ui.fullBackupPaused) "Backup is paused" else "Runs in background when rules match",
+                        iconTint = if (ui.fullBackupPaused) TgWarning else TgPrimary,
+                        onClick = viewModel::toggleFullBackupPaused
+                    )
+                }
+                HorizontalDivider(color = TgDivider)
+                SettingsRow(
+                    icon = Icons.Rounded.Search,
+                    title = if (ui.isScanningPhone) "Scanning phone folders..." else "Scan Phone & Preview Backup",
+                    subtitle = "Shows exact file count, size & folders before uploading",
+                    onClick = { if (!ui.isScanningPhone) viewModel.scanPhonePreview() }
+                )
+                HorizontalDivider(color = TgDivider)
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Text(
+                        text = "Categories to Back Up",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TgTextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CategoryChip("Photos", ui.backupPhotosEnabled) { viewModel.setCategoryEnabled("photos", it) }
+                        CategoryChip("Videos", ui.backupVideosEnabled) { viewModel.setCategoryEnabled("videos", it) }
+                        CategoryChip("WhatsApp", ui.backupWhatsappEnabled) { viewModel.setCategoryEnabled("whatsapp", it) }
+                        CategoryChip("Downloads", ui.backupDownloadsEnabled) { viewModel.setCategoryEnabled("downloads", it) }
+                        CategoryChip("Docs/Audio", ui.backupDocsEnabled) { viewModel.setCategoryEnabled("docs", it) }
+                        CategoryChip("Other Folders", ui.backupCustomFoldersEnabled) { viewModel.setCategoryEnabled("custom", it) }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Max File Size Cap",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TgTextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(0 to "No limit (2 GB)", 500 to "500 MB", 100 to "100 MB", 50 to "50 MB").forEach { (mb, label) ->
+                            FilterChip(
+                                selected = ui.maxBackupFileSizeMb == mb,
+                                onClick = { viewModel.setMaxBackupFileSizeMb(mb) },
+                                label = { Text(label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = TgPrimary.copy(alpha = 0.22f),
+                                    selectedLabelColor = TgPrimary,
+                                    containerColor = TgSurfaceVariant,
+                                    labelColor = TgTextSecondary
+                                )
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Schedule Interval",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TgTextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(15L to "15 min", 60L to "1 hr", 360L to "6 hr", 1440L to "Daily").forEach { (min, label) ->
+                            FilterChip(
+                                selected = ui.backupIntervalMinutes == min,
+                                onClick = { viewModel.setBackupIntervalMinutes(min) },
+                                label = { Text(label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = TgPrimary.copy(alpha = 0.22f),
+                                    selectedLabelColor = TgPrimary,
+                                    containerColor = TgSurfaceVariant,
+                                    labelColor = TgTextSecondary
+                                )
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = TgDivider)
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.Wifi,
+                    title = "WiFi Only",
+                    subtitle = "Avoid using mobile data for backup",
+                    checked = ui.wifiOnly,
+                    onCheckedChange = viewModel::setWifiOnly
+                )
+                HorizontalDivider(color = TgDivider)
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.BatteryChargingFull,
+                    title = "Charging Only",
+                    subtitle = "Great for overnight first-time full backups",
+                    checked = ui.chargingOnly,
+                    onCheckedChange = viewModel::setChargingOnly
+                )
+            }
+
+            // Single-Folder SAF Auto-Backup Section
+            SectionTitle("Single Folder Backup (Optional)")
             SettingsCard {
                 SettingsSwitchRow(
                     icon = Icons.Rounded.Sync,
-                    title = "Auto-Backup Folder",
-                    subtitle = "Upload new files every 15 min in background",
+                    title = "Auto-Backup Selected Folder",
+                    subtitle = "Watch one folder using SAF picker",
                     checked = ui.autoBackupEnabled,
                     onCheckedChange = viewModel::setAutoBackupEnabled
                 )
@@ -179,14 +361,6 @@ fun SettingsScreen(
                     title = "Select Backup Folder",
                     subtitle = ui.backupFolderName,
                     onClick = { folderPicker.launch(null) }
-                )
-                HorizontalDivider(color = TgDivider)
-                SettingsSwitchRow(
-                    icon = Icons.Rounded.Wifi,
-                    title = "WiFi Only",
-                    subtitle = "Avoid using mobile data for auto-backup",
-                    checked = ui.wifiOnly,
-                    onCheckedChange = viewModel::setWifiOnly
                 )
                 if (ui.backupFolderName != "None selected") {
                     HorizontalDivider(color = TgDivider)
@@ -236,7 +410,7 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "MyTeleDrive v1.2.0 • Personal use only • No ads, no analytics, no server.",
+                text = "Adrive v2.0.0 • Personal use only • No ads, no analytics, no server.",
                 style = MaterialTheme.typography.labelSmall,
                 color = TgTextSecondary,
                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -256,6 +430,90 @@ fun SettingsScreen(
             }
             Spacer(modifier = Modifier.height(12.dp))
         }
+    }
+
+    // Dry-run Full-Phone Backup Scan Preview dialog
+    ui.scanResult?.let { result ->
+        val selectedItems = result.items.filter { it.relativeFolder !in ui.excludedFolders }
+        val selectedBytes = selectedItems.sumOf { it.size }
+        AlertDialog(
+            onDismissRequest = viewModel::clearScanPreview,
+            containerColor = TgSurface,
+            title = { Text("Backup Preview", color = TgTextPrimary) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = if (result.items.isEmpty()) {
+                            "Everything in your selected categories is already backed up!"
+                        } else {
+                            "Found ${selectedItems.size} new files (${FileUtils.formatSize(selectedBytes)}) across ${result.folderSummaries.size} folders."
+                        },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = TgPrimary
+                    )
+                    if (result.folderSummaries.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Uncheck any folder to exclude it:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TgTextSecondary
+                        )
+                        result.folderSummaries.forEach { summary ->
+                            val included = summary.folderName !in ui.excludedFolders
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { viewModel.toggleFolderExcluded(summary.folderName) }
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = included,
+                                    onCheckedChange = { viewModel.toggleFolderExcluded(summary.folderName) }
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = summary.folderName,
+                                        color = TgTextPrimary,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    Text(
+                                        text = "${summary.fileCount} files • ${FileUtils.formatSize(summary.totalBytes)}",
+                                        color = TgTextSecondary,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (selectedItems.isNotEmpty()) {
+                    Button(
+                        onClick = viewModel::startFullBackupFromPreview,
+                        colors = ButtonDefaults.buttonColors(containerColor = TgPrimary)
+                    ) {
+                        Text("Start Full Backup")
+                    }
+                } else {
+                    TextButton(onClick = viewModel::clearScanPreview) {
+                        Text("Done", color = TgPrimary)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::clearScanPreview) {
+                    Text("Cancel", color = TgTextSecondary)
+                }
+            }
+        )
     }
 
     if (showChannelPicker) {
@@ -473,6 +731,25 @@ fun SettingsScreen(
             }
         )
     }
+}
+
+@Composable
+private fun CategoryChip(
+    label: String,
+    selected: Boolean,
+    onToggle: (Boolean) -> Unit
+) {
+    FilterChip(
+        selected = selected,
+        onClick = { onToggle(!selected) },
+        label = { Text(label) },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = TgPrimary.copy(alpha = 0.22f),
+            selectedLabelColor = TgPrimary,
+            containerColor = TgSurfaceVariant,
+            labelColor = TgTextSecondary
+        )
+    )
 }
 
 @Composable

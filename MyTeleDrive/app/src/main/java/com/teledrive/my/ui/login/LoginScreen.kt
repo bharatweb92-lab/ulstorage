@@ -107,7 +107,7 @@ fun LoginScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = "MyTeleDrive",
+                text = "Adrive",
                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                 color = TgTextPrimary
             )
