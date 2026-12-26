@@ -6,11 +6,13 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
-import androidx.lifecycle.LifecycleService
-import androidx.lifecycle.lifecycleScope
 import com.teledrive.my.MyTeleDriveApp
 import com.teledrive.my.telegram.UploadStatus
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
@@ -18,7 +20,9 @@ import kotlinx.coroutines.launch
  * notification so large uploads keep running (and stay resumable in spirit)
  * while the user uses other apps.
  */
-class UploadService : LifecycleService() {
+class UploadService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -30,7 +34,7 @@ class UploadService : LifecycleService() {
         // Show a notification immediately; startForeground must be called quickly.
         startInForeground("Uploading to MyTeleDrive…", "", 0, true)
 
-        lifecycleScope.launch {
+        scope.launch {
             app.uploadManager.jobs
                 .distinctUntilChangedBy { jobs ->
                     jobs.filter { it.isActive }.map { it.id to (it.progress * 100).toInt() } to
@@ -63,6 +67,11 @@ class UploadService : LifecycleService() {
                     }
                 }
         }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
