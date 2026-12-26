@@ -74,6 +74,30 @@ object FileUtils {
         }
     }
 
+    fun isTextLikeFile(fileName: String, mimeType: String): Boolean {
+        val clean = fileName.removeSuffix(".enc").lowercase(Locale.ROOT)
+        val mime = mimeType.lowercase(Locale.ROOT)
+        if (mime.startsWith("text/")) return true
+        if (mime in setOf("application/json", "application/xml", "application/javascript")) return true
+        return clean.hasExt(
+            "txt", "md", "log", "json", "xml", "csv", "yaml", "yml",
+            "html", "htm", "css", "js", "ts", "kt", "java", "py", "sh",
+            "c", "cpp", "h", "ini", "cfg", "conf", "toml", "gradle", "properties", "sql"
+        )
+    }
+
+    fun formatDuration(millis: Long): String {
+        val totalSec = (millis / 1000L).coerceAtLeast(0L)
+        val h = totalSec / 3600L
+        val m = (totalSec % 3600L) / 60L
+        val s = totalSec % 60L
+        return if (h > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+        } else {
+            String.format(Locale.US, "%d:%02d", m, s)
+        }
+    }
+
     private fun String.hasExt(vararg exts: String): Boolean =
         exts.any { this.endsWith(".$it") }
 

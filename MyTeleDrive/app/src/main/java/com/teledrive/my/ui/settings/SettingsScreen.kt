@@ -219,11 +219,25 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "MyTeleDrive v1.0.0 • Personal use only • No ads, no analytics, no server.",
+                text = "MyTeleDrive v1.1.0 • Personal use only • No ads, no analytics, no server.",
                 style = MaterialTheme.typography.labelSmall,
                 color = TgTextSecondary,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
+            Spacer(modifier = Modifier.height(16.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Made by Avinash Kumar",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = TgPrimary
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 

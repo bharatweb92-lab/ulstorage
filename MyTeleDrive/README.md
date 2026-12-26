@@ -12,6 +12,14 @@ No server. No VPS. No Firebase. No Bot API 20 MB limit. No ads or analytics.
 - **Auto-find / Auto-create private channel** named `"My TeleDrive"` (or configure your own channel ID / `@username`)
 - **Full channel history sync** (scans up to 1,000 messages on first login & pull-to-refresh so existing files from PC Tele2Drive appear too)
 - **Google Drive–style dark file list** with file-type icons, thumbnails, sizes, upload dates, and live search
+- **Separate Files, Gallery & Videos tabs** — 3-column auto-loading photo Gallery grid, 2-column Video grid, and Files tab with filter chips (`All`, `PDF`, `Docs`, `Audio`, `ZIP`, `APK`)
+- **All-rounder built-in viewer** — tap any uploaded file to open it right inside the app:
+  - **Photos / Images:** Fullscreen zoomable viewer with swipe pager, pinch-to-zoom & double-tap zoom
+  - **Videos:** Built-in Media3 ExoPlayer with full controls
+  - **Audio:** Built-in Media3 ExoPlayer with seek bar & ±10s skip
+  - **PDFs:** Built-in `PdfRenderer` multi-page viewer with pinch-to-zoom & page indicator
+  - **Text / Code / JSON / MD / CSV:** Built-in selectable monospace viewer
+  - **Any other format (DOCX, XLSX, PPTX, ZIP, APK, etc.):** Seamless **Open with...** launcher via `FileProvider`
 - **Multi-file upload** via `+` button (Storage Access Framework)
 - **Android Share Sheet integration** (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`) — share directly from WhatsApp, Gallery, Files, or Camera to MyTeleDrive
 - **Sequential upload queue** with Foreground Service notification, real-time progress bar, retry on failure, and **FloodWait countdown + auto-retry**

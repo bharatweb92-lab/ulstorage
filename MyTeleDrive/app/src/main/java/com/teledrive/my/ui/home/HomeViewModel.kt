@@ -11,6 +11,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.teledrive.my.MyTeleDriveApp
 import com.teledrive.my.data.CryptoHelper
+import com.teledrive.my.data.FileCategory
 import com.teledrive.my.data.FileStatus
 import com.teledrive.my.data.FileUtils
 import com.teledrive.my.data.TeleFile
@@ -29,8 +30,26 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Collections
+
+enum class HomeTab(val label: String) {
+    FILES("Files"),
+    GALLERY("Gallery"),
+    VIDEOS("Videos")
+}
+
+enum class FileFilterChip(val label: String) {
+    ALL("All"),
+    PDF("PDF"),
+    DOCS("Docs"),
+    AUDIO("Audio"),
+    ZIP("ZIP"),
+    APK("APK")
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
@@ -40,12 +59,39 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val telegram = app.telegramClient
     private val workManager = WorkManager.getInstance(application)
 
+    private val _selectedTab = MutableStateFlow(HomeTab.FILES)
+    val selectedTab: StateFlow<HomeTab> = _selectedTab.asStateFlow()
+
+    private val _selectedFilter = MutableStateFlow(FileFilterChip.ALL)
+    val selectedFilter: StateFlow<FileFilterChip> = _selectedFilter.asStateFlow()
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     val files: StateFlow<List<TeleFile>> = _searchQuery
         .flatMapLatest { q ->
             if (q.isBlank()) dao.observeAll() else dao.search(q.trim())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val galleryPhotos: StateFlow<List<TeleFile>> = files
+        .map { list ->
+            list.filter { FileUtils.categorize(it.fileName, it.mimeType) == FileCategory.PHOTO }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val videoFiles: StateFlow<List<TeleFile>> = files
+        .map { list ->
+            list.filter { FileUtils.categorize(it.fileName, it.mimeType) == FileCategory.VIDEO }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val documentFiles: StateFlow<List<TeleFile>> = files
+        .map { list ->
+            list.filter {
+                val cat = FileUtils.categorize(it.fileName, it.mimeType)
+                cat != FileCategory.PHOTO && cat != FileCategory.VIDEO
+            }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -97,8 +143,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages = _messages.asSharedFlow()
 
-    private val _shareIntent = MutableSharedFlow<Intent>(extraBufferCapacity = 2)
-    val shareIntent = _shareIntent.asSharedFlow()
+    private val _externalIntent = MutableSharedFlow<Intent>(extraBufferCapacity = 2)
+    val externalIntent = _externalIntent.asSharedFlow()
+
+    // Lightweight thumbnail prefetch limiter for Gallery grid
+    private val prefetchSemaphore = Semaphore(3)
+    private val prefetchingIds = Collections.synchronizedSet(mutableSetOf<Long>())
 
     init {
         viewModelScope.launch {
@@ -107,10 +157,17 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 if (!prefs.hasInitialSyncCompleted) {
                     syncChannelHistory()
                 }
-                // Check auto-backup folder on app open
                 app.triggerImmediateBackupCheck()
             }
         }
+    }
+
+    fun selectTab(tab: HomeTab) {
+        _selectedTab.value = tab
+    }
+
+    fun selectFilter(filter: FileFilterChip) {
+        _selectedFilter.value = filter
     }
 
     fun updateSearchQuery(query: String) {
@@ -138,6 +195,63 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 _messages.tryEmit("Sync failed: ${err.message ?: "Network error"}")
             }
             _isRefreshing.value = false
+        }
+    }
+
+    fun prefetchPhoto(file: TeleFile) {
+        if (file.status != FileStatus.DONE || file.isEncrypted) return
+        if (CryptoHelper.isEncryptedFileName(file.fileName)) return
+        if (!file.localPath.isNullOrBlank() && File(file.localPath).exists()) return
+        if (!prefetchingIds.add(file.id)) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                prefetchSemaphore.withPermit {
+                    if (!telegram.awaitReady(timeoutMs = 15_000L)) return@withPermit
+                    val cached = telegram.downloadFile(
+                        remoteFileId = file.fileId,
+                        messageId = file.messageId
+                    )
+                    if (cached.exists()) {
+                        dao.updateLocalPath(file.id, cached.absolutePath)
+                    }
+                }
+            } catch (_: Exception) {
+                // Non-fatal: user can still tap to load fullscreen
+            } finally {
+                prefetchingIds.remove(file.id)
+            }
+        }
+    }
+
+    /**
+     * Resolves a file for in-app viewing (Image, Video, Audio, PDF, Text).
+     * Returns cached copy if available, otherwise downloads from Telegram.
+     * Transparently decrypts `.enc` files when password is configured.
+     */
+    suspend fun resolveFileForViewing(
+        file: TeleFile,
+        onProgress: (Int) -> Unit = {}
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val ctx = getApplication<Application>()
+            val existing = file.localPath?.takeIf { it.isNotBlank() && File(it).exists() }?.let { File(it) }
+            val cachedFile = if (existing != null) {
+                onProgress(100)
+                existing
+            } else {
+                val ready = telegram.awaitReady(timeoutMs = 25_000L)
+                if (!ready) throw IllegalStateException("Telegram is not connected")
+                telegram.downloadFile(
+                    remoteFileId = file.fileId,
+                    messageId = file.messageId,
+                    onProgress = { _, _, pct -> onProgress(pct) }
+                ).also {
+                    dao.updateLocalPath(file.id, it.absolutePath)
+                }
+            }
+            val (prepared, _, _) = preparePossiblyDecryptedFile(ctx, cachedFile, file)
+            prepared
         }
     }
 
@@ -225,6 +339,63 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Opens any file (DOCX, XLSX, PPTX, ZIP, APK, PDF, Video, etc.) using an installed Android app.
+     */
+    fun openWithExternalApp(file: TeleFile) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            runCatching {
+                val existing = file.localPath?.takeIf { it.isNotBlank() && File(it).exists() }?.let { File(it) }
+                val cachedFile = if (existing != null) {
+                    existing
+                } else {
+                    _activeDownload.value = ActiveTransfer(
+                        fileName = file.fileName,
+                        progressPercent = 0,
+                        statusText = "Downloading to open...",
+                        isDownload = true
+                    )
+                    telegram.downloadFile(
+                        remoteFileId = file.fileId,
+                        messageId = file.messageId,
+                        onProgress = { got, total, pct ->
+                            _activeDownload.value = ActiveTransfer(
+                                fileName = file.fileName,
+                                progressPercent = pct,
+                                statusText = "${FileUtils.formatSize(got)} / ${FileUtils.formatSize(total)} ($pct%)",
+                                isDownload = true
+                            )
+                        }
+                    ).also {
+                        dao.updateLocalPath(file.id, it.absolutePath)
+                    }
+                }
+                _activeDownload.value = null
+
+                val (source, openName, openMime) = preparePossiblyDecryptedFile(ctx, cachedFile, file)
+                val openDir = File(ctx.cacheDir, "open").apply { mkdirs() }
+                val openCopy = File(openDir, FileUtils.sanitizeFileName(openName))
+                withContext(Dispatchers.IO) {
+                    source.copyTo(openCopy, overwrite = true)
+                }
+                val contentUri = FileProvider.getUriForFile(
+                    ctx,
+                    "${ctx.packageName}.fileprovider",
+                    openCopy
+                )
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(contentUri, openMime.ifBlank { FileUtils.guessMimeTypeFromName(openName) })
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                _externalIntent.tryEmit(Intent.createChooser(intent, "Open $openName with..."))
+            }.onFailure { err ->
+                _activeDownload.value = null
+                _messages.tryEmit("Could not open: ${err.message ?: "No compatible app found"}")
+            }
+        }
+    }
+
     fun shareFile(file: TeleFile) {
         viewModelScope.launch {
             val ctx = getApplication<Application>()
@@ -272,7 +443,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     putExtra(Intent.EXTRA_STREAM, contentUri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                _shareIntent.tryEmit(Intent.createChooser(intent, "Share ${shareName}"))
+                _externalIntent.tryEmit(Intent.createChooser(intent, "Share $shareName"))
             }.onFailure { err ->
                 _activeDownload.value = null
                 _messages.tryEmit("Could not share: ${err.message ?: "Error"}")

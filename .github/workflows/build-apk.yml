@@ -92,14 +92,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.0.0-myteledrive"
+          TAG="v1.1.0-myteledrive"
           cp MyTeleDrive/app/build/outputs/apk/debug/app-debug.apk /tmp/app-debug.apk
           cp MyTeleDrive/app/build/outputs/apk/release/app-release.apk /tmp/app-release.apk
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" /tmp/app-debug.apk /tmp/app-release.apk --clobber 2>&1 || { echo "::error::Release upload failed"; exit 1; }
           else
             gh release create "$TAG" /tmp/app-debug.apk /tmp/app-release.apk \
-              --title "MyTeleDrive v1.0.0" \
-              --notes "Personal-use Android cloud drive backed by your private Telegram channel (TDLib 1.8.72; arm64-v8a, armeabi-v7a, x86_64). Enter your api_id & api_hash inside the app on first launch." \
+              --title "MyTeleDrive v1.1.0" \
+              --notes "Built-in all-rounder viewer (zoomable Image Gallery viewer, ExoPlayer Video & Audio player, PdfRenderer PDF viewer, Text/Code viewer, external Open With for DOCX/ZIP/APK), separate Files / Gallery / Videos tabs, and Made by Avinash Kumar credit." \
               --target "$GITHUB_SHA" 2>&1 || { echo "::error::Release create failed"; exit 1; }
           fi

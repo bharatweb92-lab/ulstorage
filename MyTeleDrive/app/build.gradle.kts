@@ -38,8 +38,8 @@ android {
         applicationId = "com.teledrive.my"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -120,6 +120,8 @@ dependencies {
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.coil.compose)
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.ui)
 
     // Prebuilt official TDLib for Android (arm64-v8a, armeabi-v7a, x86_64, x86) + Coroutines/Flow wrapper
     implementation(libs.tdlib.core)

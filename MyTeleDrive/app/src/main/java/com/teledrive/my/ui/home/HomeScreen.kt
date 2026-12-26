@@ -2,14 +2,18 @@ package com.teledrive.my.ui.home
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,21 +21,41 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,6 +64,9 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -60,12 +87,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
+import com.teledrive.my.data.FileCategory
 import com.teledrive.my.data.FileStatus
 import com.teledrive.my.data.FileUtils
 import com.teledrive.my.data.TeleFile
@@ -79,15 +112,22 @@ import com.teledrive.my.ui.theme.TgSurface
 import com.teledrive.my.ui.theme.TgSurfaceVariant
 import com.teledrive.my.ui.theme.TgTextPrimary
 import com.teledrive.my.ui.theme.TgTextSecondary
+import com.teledrive.my.ui.theme.TgWarning
+import com.teledrive.my.ui.viewer.FileViewerScreen
+import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     onOpenSettings: () -> Unit,
     viewModel: HomeViewModel = viewModel()
 ) {
     val context = LocalContext.current
-    val files by viewModel.files.collectAsState()
+    val selectedTab by viewModel.selectedTab.collectAsState()
+    val selectedFilter by viewModel.selectedFilter.collectAsState()
+    val documentFiles by viewModel.documentFiles.collectAsState()
+    val galleryPhotos by viewModel.galleryPhotos.collectAsState()
+    val videoFiles by viewModel.videoFiles.collectAsState()
     val query by viewModel.searchQuery.collectAsState()
     val totalSize by viewModel.totalSize.collectAsState()
     val fileCount by viewModel.fileCount.collectAsState()
@@ -96,6 +136,7 @@ fun HomeScreen(
     val activeDownload by viewModel.activeDownload.collectAsState()
     val connectionLabel by viewModel.connectionLabel.collectAsState()
 
+    var viewerFile by remember { mutableStateOf<TeleFile?>(null) }
     var selectedFile by remember { mutableStateOf<TeleFile?>(null) }
     var fileToDelete by remember { mutableStateOf<TeleFile?>(null) }
     var fileForDetails by remember { mutableStateOf<TeleFile?>(null) }
@@ -117,8 +158,38 @@ fun HomeScreen(
     }
 
     LaunchedEffect(Unit) {
-        viewModel.shareIntent.collect { intent ->
+        viewModel.externalIntent.collect { intent ->
             runCatching { context.startActivity(intent) }
+                .onFailure {
+                    snackbarHostState.showSnackbar("No installed app can open this file type")
+                }
+        }
+    }
+
+    // Fullscreen built-in All-Rounder File Viewer overlay
+    val currentlyViewing = viewerFile
+    if (currentlyViewing != null) {
+        FileViewerScreen(
+            file = currentlyViewing,
+            galleryImages = galleryPhotos.filter { it.status == FileStatus.DONE },
+            onResolveFile = viewModel::resolveFileForViewing,
+            onDownload = viewModel::downloadFile,
+            onShare = viewModel::shareFile,
+            onOpenExternal = viewModel::openWithExternalApp,
+            onDelete = viewModel::deleteFile,
+            onClose = { viewerFile = null }
+        )
+        return
+    }
+
+    val filteredDocs = remember(documentFiles, selectedFilter) {
+        when (selectedFilter) {
+            FileFilterChip.ALL -> documentFiles
+            FileFilterChip.PDF -> documentFiles.filter { FileUtils.categorize(it.fileName, it.mimeType) == FileCategory.PDF }
+            FileFilterChip.DOCS -> documentFiles.filter { FileUtils.categorize(it.fileName, it.mimeType) == FileCategory.DOCUMENT }
+            FileFilterChip.AUDIO -> documentFiles.filter { FileUtils.categorize(it.fileName, it.mimeType) == FileCategory.AUDIO }
+            FileFilterChip.ZIP -> documentFiles.filter { FileUtils.categorize(it.fileName, it.mimeType) == FileCategory.ZIP }
+            FileFilterChip.APK -> documentFiles.filter { FileUtils.categorize(it.fileName, it.mimeType) == FileCategory.APK }
         }
     }
 
@@ -134,11 +205,20 @@ fun HomeScreen(
                 title = {
                     Column {
                         Text(
-                            text = "MyTeleDrive",
+                            text = when (selectedTab) {
+                                HomeTab.FILES -> "MyTeleDrive"
+                                HomeTab.GALLERY -> "Gallery"
+                                HomeTab.VIDEOS -> "Videos"
+                            },
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                         )
+                        val tabStats = when (selectedTab) {
+                            HomeTab.FILES -> "${documentFiles.size} files  •  $fileCount total (${FileUtils.formatSize(totalSize)})"
+                            HomeTab.GALLERY -> "${galleryPhotos.size} photos  •  $connectionLabel"
+                            HomeTab.VIDEOS -> "${videoFiles.size} videos  •  $connectionLabel"
+                        }
                         Text(
-                            text = "$fileCount files  •  ${FileUtils.formatSize(totalSize)}  •  $connectionLabel",
+                            text = tabStats,
                             style = MaterialTheme.typography.labelSmall,
                             color = TgTextSecondary,
                             maxLines = 1,
@@ -164,16 +244,66 @@ fun HomeScreen(
                 }
             )
         },
+        bottomBar = {
+            NavigationBar(containerColor = TgSurface) {
+                NavigationBarItem(
+                    selected = selectedTab == HomeTab.FILES,
+                    onClick = { viewModel.selectTab(HomeTab.FILES) },
+                    icon = { Icon(Icons.Rounded.Folder, contentDescription = "Files") },
+                    label = { Text("Files") },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = TgPrimary,
+                        selectedTextColor = TgPrimary,
+                        indicatorColor = TgPrimary.copy(alpha = 0.16f),
+                        unselectedIconColor = TgTextSecondary,
+                        unselectedTextColor = TgTextSecondary
+                    )
+                )
+                NavigationBarItem(
+                    selected = selectedTab == HomeTab.GALLERY,
+                    onClick = { viewModel.selectTab(HomeTab.GALLERY) },
+                    icon = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = "Gallery") },
+                    label = { Text("Gallery") },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = TgPrimary,
+                        selectedTextColor = TgPrimary,
+                        indicatorColor = TgPrimary.copy(alpha = 0.16f),
+                        unselectedIconColor = TgTextSecondary,
+                        unselectedTextColor = TgTextSecondary
+                    )
+                )
+                NavigationBarItem(
+                    selected = selectedTab == HomeTab.VIDEOS,
+                    onClick = { viewModel.selectTab(HomeTab.VIDEOS) },
+                    icon = { Icon(Icons.Rounded.VideoLibrary, contentDescription = "Videos") },
+                    label = { Text("Videos") },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = TgPrimary,
+                        selectedTextColor = TgPrimary,
+                        indicatorColor = TgPrimary.copy(alpha = 0.16f),
+                        unselectedIconColor = TgTextSecondary,
+                        unselectedTextColor = TgTextSecondary
+                    )
+                )
+            }
+        },
         floatingActionButton = {
             FloatingActionButton(
-                onClick = { filePicker.launch(arrayOf("*/*")) },
+                onClick = {
+                    val mimeFilter = when (selectedTab) {
+                        HomeTab.GALLERY -> arrayOf("image/*")
+                        HomeTab.VIDEOS -> arrayOf("video/*")
+                        HomeTab.FILES -> arrayOf("*/*")
+                    }
+                    filePicker.launch(mimeFilter)
+                },
                 containerColor = TgPrimary,
                 contentColor = Color.White,
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
-                    contentDescription = "Upload files"
+                    contentDescription = "Upload"
                 )
             }
         }
@@ -187,7 +317,16 @@ fun HomeScreen(
             OutlinedTextField(
                 value = query,
                 onValueChange = viewModel::updateSearchQuery,
-                placeholder = { Text("Search files...", color = TgTextSecondary) },
+                placeholder = {
+                    Text(
+                        when (selectedTab) {
+                            HomeTab.FILES -> "Search files..."
+                            HomeTab.GALLERY -> "Search photos..."
+                            HomeTab.VIDEOS -> "Search videos..."
+                        },
+                        color = TgTextSecondary
+                    )
+                },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.Search,
@@ -221,6 +360,31 @@ fun HomeScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp)
             )
 
+            // Filter chips for Files tab
+            if (selectedTab == HomeTab.FILES) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FileFilterChip.entries.forEach { chip ->
+                        FilterChip(
+                            selected = selectedFilter == chip,
+                            onClick = { viewModel.selectFilter(chip) },
+                            label = { Text(chip.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = TgPrimary.copy(alpha = 0.22f),
+                                selectedLabelColor = TgPrimary,
+                                containerColor = TgSurfaceVariant,
+                                labelColor = TgTextSecondary
+                            )
+                        )
+                    }
+                }
+            }
+
             // Active upload / download progress cards
             activeUpload?.let { UploadProgressCard(transfer = it) }
             activeDownload?.let { UploadProgressCard(transfer = it) }
@@ -230,54 +394,121 @@ fun HomeScreen(
                 onRefresh = viewModel::syncChannelHistory,
                 modifier = Modifier.fillMaxSize()
             ) {
-                if (files.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = Icons.Rounded.CloudOff,
-                                contentDescription = null,
-                                tint = TgTextSecondary.copy(alpha = 0.6f),
-                                modifier = Modifier.size(64.dp)
-                            )
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Text(
-                                text = if (query.isBlank()) {
+                when (selectedTab) {
+                    HomeTab.FILES -> {
+                        if (filteredDocs.isEmpty()) {
+                            EmptyState(
+                                message = if (query.isBlank()) {
                                     "No files yet. Tap + to upload"
                                 } else {
                                     "No files match \"$query\""
                                 },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TgTextSecondary
+                                subtitle = "PDFs, Docs, Audio, ZIPs, APKs & more stay organized here."
                             )
-                            if (query.isBlank()) {
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = "Or share any file from Gallery, WhatsApp, or Files.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TgTextSecondary.copy(alpha = 0.8f)
-                                )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = 88.dp)
+                            ) {
+                                items(filteredDocs, key = { it.id }) { file ->
+                                    FileItem(
+                                        file = file,
+                                        onClick = {
+                                            if (file.status == FileStatus.DONE) {
+                                                viewerFile = file
+                                            } else {
+                                                selectedFile = file
+                                            }
+                                        },
+                                        onMoreClick = { selectedFile = file }
+                                    )
+                                    HorizontalDivider(
+                                        color = TgDivider,
+                                        modifier = Modifier.padding(start = 76.dp, end = 16.dp)
+                                    )
+                                }
                             }
                         }
                     }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 88.dp)
-                    ) {
-                        items(files, key = { it.id }) { file ->
-                            FileItem(
-                                file = file,
-                                onClick = { selectedFile = file }
+
+                    HomeTab.GALLERY -> {
+                        if (galleryPhotos.isEmpty()) {
+                            EmptyState(
+                                message = if (query.isBlank()) {
+                                    "No photos yet. Tap + to upload"
+                                } else {
+                                    "No photos match \"$query\""
+                                },
+                                subtitle = "Your uploaded images appear here in a clean gallery grid."
                             )
-                            HorizontalDivider(
-                                color = TgDivider,
-                                modifier = Modifier.padding(start = 76.dp, end = 16.dp)
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(3),
+                                contentPadding = PaddingValues(
+                                    start = 4.dp,
+                                    end = 4.dp,
+                                    top = 4.dp,
+                                    bottom = 88.dp
+                                ),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(galleryPhotos, key = { it.id }) { photo ->
+                                    GalleryPhotoTile(
+                                        photo = photo,
+                                        onVisible = { viewModel.prefetchPhoto(photo) },
+                                        onClick = {
+                                            if (photo.status == FileStatus.DONE) {
+                                                viewerFile = photo
+                                            } else {
+                                                selectedFile = photo
+                                            }
+                                        },
+                                        onLongClick = { selectedFile = photo }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HomeTab.VIDEOS -> {
+                        if (videoFiles.isEmpty()) {
+                            EmptyState(
+                                message = if (query.isBlank()) {
+                                    "No videos yet. Tap + to upload"
+                                } else {
+                                    "No videos match \"$query\""
+                                },
+                                subtitle = "Tap any video to stream and play right inside MyTeleDrive."
                             )
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(2),
+                                contentPadding = PaddingValues(
+                                    start = 12.dp,
+                                    end = 12.dp,
+                                    top = 6.dp,
+                                    bottom = 88.dp
+                                ),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(videoFiles, key = { it.id }) { video ->
+                                    VideoTile(
+                                        video = video,
+                                        onClick = {
+                                            if (video.status == FileStatus.DONE) {
+                                                viewerFile = video
+                                            } else {
+                                                selectedFile = video
+                                            }
+                                        },
+                                        onMoreClick = { selectedFile = video }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -322,6 +553,22 @@ fun HomeScreen(
                 }
 
                 if (file.status == FileStatus.DONE) {
+                    SheetActionItem(
+                        icon = Icons.Rounded.Visibility,
+                        label = "Open in MyTeleDrive",
+                        tint = TgPrimary
+                    ) {
+                        selectedFile = null
+                        viewerFile = file
+                    }
+                    SheetActionItem(
+                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                        label = "Open with external app",
+                        tint = TgTextPrimary
+                    ) {
+                        selectedFile = null
+                        viewModel.openWithExternalApp(file)
+                    }
                     SheetActionItem(
                         icon = Icons.Rounded.Download,
                         label = "Download to Downloads/MyTeleDrive",
@@ -416,9 +663,198 @@ fun HomeScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun GalleryPhotoTile(
+    photo: TeleFile,
+    onVisible: () -> Unit,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    LaunchedEffect(photo.id, photo.localPath) {
+        onVisible()
+    }
+
+    val hasLocal = !photo.isEncrypted && !photo.localPath.isNullOrBlank() && File(photo.localPath).exists()
+
+    Box(
+        modifier = Modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(6.dp))
+            .background(TgSurfaceVariant)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (hasLocal) {
+            AsyncImage(
+                model = File(photo.localPath!!),
+                contentDescription = photo.fileName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (photo.isEncrypted) {
+            Icon(
+                imageVector = Icons.Rounded.Lock,
+                contentDescription = "Encrypted photo",
+                tint = TgWarning,
+                modifier = Modifier.size(28.dp)
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.Image,
+                contentDescription = photo.fileName,
+                tint = TgTextSecondary.copy(alpha = 0.55f),
+                modifier = Modifier.size(28.dp)
+            )
+        }
+
+        if (photo.status == FileStatus.UPLOADING) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(
+                    color = TgPrimary,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoTile(
+    video: TeleFile,
+    onClick: () -> Unit,
+    onMoreClick: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = TgSurface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 10f)
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(Color(0xFF1E2D3D), Color(0xFF2B1F3A))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Videocam,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.25f),
+                    modifier = Modifier.size(56.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "Play video",
+                        tint = Color.White,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                if (video.isEncrypted) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = "Encrypted",
+                        tint = TgWarning,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .size(16.dp)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = video.fileName.removeSuffix(".enc"),
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = TgTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = FileUtils.formatSize(video.fileSize),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TgTextSecondary
+                    )
+                }
+                IconButton(
+                    onClick = onMoreClick,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Options",
+                        tint = TgTextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyState(message: String, subtitle: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = Icons.Rounded.CloudOff,
+                contentDescription = null,
+                tint = TgTextSecondary.copy(alpha = 0.6f),
+                modifier = Modifier.size(64.dp)
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.titleMedium,
+                color = TgTextSecondary
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = TgTextSecondary.copy(alpha = 0.8f)
+            )
+        }
+    }
+}
+
 @Composable
 private fun SheetActionItem(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     tint: Color,
     onClick: () -> Unit

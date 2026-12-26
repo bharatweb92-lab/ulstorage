@@ -54,6 +54,7 @@ import java.io.File
 fun FileItem(
     file: TeleFile,
     onClick: () -> Unit,
+    onMoreClick: () -> Unit = onClick,
     modifier: Modifier = Modifier
 ) {
     val category = FileUtils.categorize(file.fileName, file.mimeType)
@@ -171,7 +172,7 @@ fun FileItem(
                 )
             }
             else -> {
-                IconButton(onClick = onClick) {
+                IconButton(onClick = onMoreClick) {
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
                         contentDescription = "Options",
