@@ -166,7 +166,6 @@ class TelegramClient(
                     is TdApi.AuthenticationCodeTypeTelegramMessage -> "Sent via Telegram app"
                     is TdApi.AuthenticationCodeTypeSms -> "Sent via SMS"
                     is TdApi.AuthenticationCodeTypeCall -> "Incoming phone call"
-                    is TdApi.AuthenticationCodeTypeEmailCode -> "Sent via email"
                     else -> "Check your Telegram app or SMS"
                 }
                 _authState.value = AuthState.WaitCode(hint)
