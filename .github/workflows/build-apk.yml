@@ -28,6 +28,13 @@ jobs:
           cache: gradle
 
       - name: Build APKs (downloads TDLib AAR automatically)
+        env:
+          # Optional pre-configured credentials (repo secrets). Empty secrets
+          # fall back to the in-app first-run setup form.
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_PHONE: ${{ secrets.TELEGRAM_PHONE }}
+          TELEGRAM_CHANNEL_REF: ${{ secrets.TELEGRAM_CHANNEL_REF }}
         run: |
           set +e
           ./gradlew assembleDebug assembleRelease --stacktrace > gradle-output.log 2>&1

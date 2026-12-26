@@ -315,7 +315,7 @@ class TdlibClient(
                     try {
                         val chatId = ensureChannel()
                         if (settings.current.historyScannedChatId != chatId) {
-                            scanHistory(chatId)
+                            scanHistory()
                         }
                     } catch (t: Throwable) {
                         Log.e(TAG, "Channel setup/history scan failed", t)
@@ -637,7 +637,11 @@ class TdlibClient(
             options = null
             replyMarkup = null
             inputMessageContent = TdApi.InputMessageDocument().apply {
-                document = TdApi.InputFileLocal().apply { path = localPath }
+                document = TdApi.InputDocument().apply {
+                    document = TdApi.InputFileLocal().apply { path = localPath }
+                    thumbnail = null
+                    disableContentTypeDetection = false
+                }
                 caption = TdApi.FormattedText().apply {
                     text = displayName
                     entities = null

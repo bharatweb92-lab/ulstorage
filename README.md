@@ -113,6 +113,30 @@ WorkManager, Coil (photo thumbnails), SAF, minSdk 26, targetSdk/compileSdk 34.
 - Auto-backup runs on WorkManager's schedule (typically every 15 min, subject to Android battery rules) — not instant.
 - File-at-rest password encryption (`.enc` uploads) and a SAF DocumentsProvider are planned v2 features, not in this build.
 
+### Optional: pre-configure credentials in the build
+
+Instead of typing credentials on the phone, a personal build can pre-fill them
+(the setup form is then skipped and the app goes straight to OTP login):
+
+- **Android Studio / local build:** put these lines in the git-ignored
+  `local.properties` file in the project root (never commit real values):
+
+  ```properties
+  telegram.apiId=YOUR_API_ID
+  telegram.apiHash=YOUR_API_HASH
+  telegram.phone=+91XXXXXXXXXX
+  # telegram.channelRef=    (optional; blank = auto-create "My TeleDrive")
+  ```
+
+- **GitHub Actions:** add repository secrets named `TELEGRAM_API_ID`,
+  `TELEGRAM_API_HASH`, `TELEGRAM_PHONE` (and optionally `TELEGRAM_CHANNEL_REF`)
+  under *Settings → Secrets and variables → Actions*. The workflow passes them
+  to the build as environment variables.
+
+Values land in `BuildConfig` fields and are copied into the app's encrypted
+storage on first launch. Changing/resetting credentials in the app's Settings
+still works afterwards.
+
 ## 7. Build it yourself (Android Studio / CLI)
 
 Requirements: Android Studio (Ladybug or newer) or JDK 17 + Android SDK 34. Internet is needed **once** for the first build (Gradle + dependencies + the TDLib AAR below).

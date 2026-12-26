@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.util.Base64
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKeys
+import com.teledrive.my.BuildConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,7 +53,7 @@ class SettingsStore(context: Context) {
 
     private fun createPrefs(context: Context): SharedPreferences {
         return try {
-            val masterKeyAlias = MasterKeys.getOrCreate(MasterKeys.AES256_X_GCM_MASTER_KEY_ALIAS)
+            val masterKeyAlias = MasterKeys.getOrCreate("myteledrive_master_key")
             EncryptedSharedPreferences.create(
                 "myteledrive_secure_settings",
                 masterKeyAlias,
@@ -66,11 +67,19 @@ class SettingsStore(context: Context) {
         }
     }
 
-    private fun read(): TeleSettings = TeleSettings(
-        apiId = prefs.getInt(KEY_API_ID, 0),
-        apiHash = prefs.getString(KEY_API_HASH, "") ?: "",
-        phoneNumber = prefs.getString(KEY_PHONE, "") ?: "",
-        channelRef = prefs.getString(KEY_CHANNEL_REF, "") ?: "",
+    private fun read(): TeleSettings {
+        // Optional build-time defaults (BuildConfig, fed by CI secrets /
+        // git-ignored local.properties). Used only until the user saves their
+        // own values or explicitly resets credentials.
+        val storedApiId = prefs.getInt(KEY_API_ID, 0)
+        val useBuildConfig = storedApiId == 0 &&
+            BuildConfig.TELEGRAM_API_ID != 0 &&
+            !prefs.getBoolean(KEY_CREDENTIALS_CLEARED, false)
+        return TeleSettings(
+        apiId = if (useBuildConfig) BuildConfig.TELEGRAM_API_ID else storedApiId,
+        apiHash = prefs.getString(KEY_API_HASH, if (useBuildConfig) BuildConfig.TELEGRAM_API_HASH else "") ?: "",
+        phoneNumber = prefs.getString(KEY_PHONE, if (useBuildConfig) BuildConfig.TELEGRAM_PHONE else "") ?: "",
+        channelRef = prefs.getString(KEY_CHANNEL_REF, if (useBuildConfig) BuildConfig.TELEGRAM_CHANNEL_REF else "") ?: "",
         channelChatId = prefs.getLong(KEY_CHANNEL_ID, 0L),
         channelTitle = prefs.getString(KEY_CHANNEL_TITLE, "") ?: "",
         channelUsername = prefs.getString(KEY_CHANNEL_USERNAME, "") ?: "",
@@ -79,7 +88,8 @@ class SettingsStore(context: Context) {
         autoBackupEnabled = prefs.getBoolean(KEY_AUTO_BACKUP, false),
         wifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, true),
         lastBackupScanAt = prefs.getLong(KEY_LAST_BACKUP_SCAN, 0L)
-    )
+        )
+    }
 
     private fun publish() {
         _settings.value = read()
@@ -97,6 +107,7 @@ class SettingsStore(context: Context) {
             remove(KEY_CHANNEL_TITLE)
             remove(KEY_CHANNEL_USERNAME)
             remove(KEY_HISTORY_SCANNED)
+            putBoolean(KEY_CREDENTIALS_CLEARED, false)
         }.apply()
         publish()
     }
@@ -153,7 +164,9 @@ class SettingsStore(context: Context) {
 
     /** Removes everything, returning the app to the first-run setup form. */
     fun clearAllCredentials() {
-        prefs.edit().clear().apply()
+        prefs.edit().clear()
+            .putBoolean(KEY_CREDENTIALS_CLEARED, true)
+            .apply()
         publish()
     }
 
@@ -192,6 +205,7 @@ class SettingsStore(context: Context) {
         private const val KEY_WIFI_ONLY = "wifi_only"
         private const val KEY_LAST_BACKUP_SCAN = "last_backup_scan_at"
         private const val KEY_TDLIB_DB_KEY = "tdlib_db_key"
+        private const val KEY_CREDENTIALS_CLEARED = "credentials_cleared"
 
         /** Normalises to "+<country><number>" form required by TDLib. */
         fun normalizePhone(raw: String): String {

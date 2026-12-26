@@ -41,7 +41,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         // Best-effort foreground notification while backing up. On Android 12+
         // WorkManager may refuse this for periodic work; uploads still run.
         runCatching {
-            setForegroundAsync(createForegroundInfo(applicationContext)).await()
+            setForegroundAsync(createForegroundInfo(applicationContext)).get(10, TimeUnit.SECONDS)
         }
 
         return try {

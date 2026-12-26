@@ -89,8 +89,7 @@ fun SettingsScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        contentType = { 0 }
+            .padding(horizontal = 16.dp)
     ) {
         item {
             Text(

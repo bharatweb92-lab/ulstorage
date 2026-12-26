@@ -47,6 +47,22 @@ tasks.register("downloadTdlibAar") {
 }
 tasks.named("preBuild") { dependsOn("downloadTdlibAar") }
 
+// Optional pre-configured Telegram credentials for personal builds.
+// Values are read ONLY from environment variables (CI secrets) or the
+// git-ignored local.properties file - real secrets must never be committed.
+// When empty, the app simply shows the first-run setup form on the phone.
+val localProps = java.util.Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun cfgValue(envName: String, propName: String, default: String): String =
+    System.getenv(envName)?.takeIf { it.isNotBlank() } ?: localProps.getProperty(propName, default)
+
+val cfgApiId = cfgValue("TELEGRAM_API_ID", "telegram.apiId", "0").toIntOrNull() ?: 0
+val cfgApiHash = cfgValue("TELEGRAM_API_HASH", "telegram.apiHash", "").replace("\\", "\\\\").replace("\"", "\\\"")
+val cfgPhone = cfgValue("TELEGRAM_PHONE", "telegram.phone", "").replace("\\", "\\\\").replace("\"", "\\\"")
+val cfgChannelRef = cfgValue("TELEGRAM_CHANNEL_REF", "telegram.channelRef", "").replace("\\", "\\\\").replace("\"", "\\\"")
+
 android {
     namespace = "com.teledrive.my"
     compileSdk = 34
@@ -57,6 +73,11 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0.0"
+
+        buildConfigField("int", "TELEGRAM_API_ID", cfgApiId.toString())
+        buildConfigField("String", "TELEGRAM_API_HASH", "\"$cfgApiHash\"")
+        buildConfigField("String", "TELEGRAM_PHONE", "\"$cfgPhone\"")
+        buildConfigField("String", "TELEGRAM_CHANNEL_REF", "\"$cfgChannelRef\"")
 
         // TDLib native library (libtdjni.so) is shipped for these ABIs.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
