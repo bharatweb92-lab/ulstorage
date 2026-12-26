@@ -7,6 +7,7 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.teledrive.my.MyTeleDriveApp
+import com.teledrive.my.data.ChannelOption
 import com.teledrive.my.data.FileUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -31,7 +32,10 @@ data class SettingsUiState(
     val backupFolderName: String = "",
     val cacheSizeLabel: String = "0 B",
     val encryptionEnabled: Boolean = false,
-    val hasEncryptionPassword: Boolean = false
+    val hasEncryptionPassword: Boolean = false,
+    val availableChannels: List<ChannelOption> = emptyList(),
+    val isLoadingChannels: Boolean = false,
+    val isResyncing: Boolean = false
 )
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -158,6 +162,58 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         telegram.updateCredentialsAndRestart(id, apiHash.trim(), prefs.phoneNumber, channel.trim())
         refresh()
         _messages.tryEmit("Credentials updated. Reconnecting...")
+    }
+
+    fun loadAvailableChannels() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingChannels = true) }
+            runCatching {
+                val ready = telegram.awaitReady(timeoutMs = 20_000L)
+                if (!ready) throw IllegalStateException("Telegram is not connected")
+                telegram.listAvailableChannels()
+            }.onSuccess { list ->
+                _uiState.update { it.copy(availableChannels = list, isLoadingChannels = false) }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isLoadingChannels = false) }
+                _messages.tryEmit("Could not load channels: ${err.message ?: "Error"}")
+            }
+        }
+    }
+
+    fun selectChannel(option: ChannelOption) {
+        viewModelScope.launch {
+            prefs.channelId = option.chatId
+            prefs.channelTitle = option.title
+            prefs.configuredChannel = option.title
+            prefs.hasInitialSyncCompleted = false
+            dao.deleteAllDone()
+            refresh()
+            _messages.tryEmit("Switched to \"${option.title}\". Restoring files...")
+            resyncAllFromTelegram()
+        }
+    }
+
+    fun resyncAllFromTelegram() {
+        if (_uiState.value.isResyncing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isResyncing = true) }
+            runCatching {
+                val ready = telegram.awaitReady(timeoutMs = 25_000L)
+                if (!ready) throw IllegalStateException("Telegram is not connected")
+                val (remoteFiles, _) = telegram.scanChannelHistory(maxMessages = 5000)
+                val existingIds = dao.getAllMessageIds().toHashSet()
+                val newFiles = remoteFiles.filter { it.messageId !in existingIds }
+                if (newFiles.isNotEmpty()) {
+                    dao.insertAll(newFiles)
+                }
+                prefs.hasInitialSyncCompleted = true
+                refresh()
+                _messages.tryEmit("Found ${remoteFiles.size} file(s) in \"${prefs.channelTitle}\"")
+            }.onFailure { err ->
+                _messages.tryEmit("Resync failed: ${err.message ?: "Error"}")
+            }
+            _uiState.update { it.copy(isResyncing = false) }
+        }
     }
 
     fun clearCache() {

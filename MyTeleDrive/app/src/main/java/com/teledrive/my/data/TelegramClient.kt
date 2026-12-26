@@ -50,6 +50,12 @@ data class FloodWaitInfo(
     val context: String
 )
 
+data class ChannelOption(
+    val chatId: Long,
+    val title: String,
+    val isArchived: Boolean = false
+)
+
 /**
  * High-level wrapper around official TDLib (MTProto User API, supports files up to 2GB+).
  * Handles authentication (phone + OTP + 2FA), private channel auto-find/create,
@@ -315,11 +321,72 @@ class TelegramClient(
     // ---- Channel resolution ----
 
     /**
+     * Loads all chats from Telegram servers into TDLib's local cache for both
+     * Main and Archive lists. Essential on fresh install / re-login so existing
+     * private channels like "My TeleDrive" are always found instead of duplicated.
+     */
+    private suspend fun loadAllChats(client: TdClient) {
+        val lists = listOf(TdApi.ChatListMain(), TdApi.ChatListArchive())
+        for (chatList in lists) {
+            var guard = 0
+            while (guard < 20) { // up to 2000 chats per list
+                guard++
+                try {
+                    client.send(TdApi.LoadChats(chatList, 100))
+                } catch (e: TdException) {
+                    // TDLib returns 404 when all chats in this list have been loaded
+                    if (e.code == 404) break
+                    if (e.isFloodWait) {
+                        val wait = e.floodWaitSeconds.coerceIn(1L, 10L)
+                        delay(wait * 1000L)
+                        continue
+                    }
+                    break
+                } catch (_: Exception) {
+                    break
+                }
+            }
+        }
+    }
+
+    /**
+     * Returns all Telegram channels (Main + Archive) the user can select as storage.
+     */
+    suspend fun listAvailableChannels(): List<ChannelOption> = withContext(Dispatchers.IO) {
+        val client = requireClient()
+        loadAllChats(client)
+
+        val seen = HashSet<Long>()
+        val result = mutableListOf<ChannelOption>()
+
+        val lists = listOf(
+            TdApi.ChatListMain() to false,
+            TdApi.ChatListArchive() to true
+        )
+        for ((chatList, isArchived) in lists) {
+            val chats = runCatching { client.send(TdApi.GetChats(chatList, 500)) }.getOrNull() ?: continue
+            for (chatId in chats.chatIds) {
+                if (!seen.add(chatId)) continue
+                val chat = runCatching { client.send(TdApi.GetChat(chatId)) }.getOrNull() ?: continue
+                val type = chat.type
+                if (type is TdApi.ChatTypeSupergroup && type.isChannel) {
+                    result.add(ChannelOption(chatId = chat.id, title = chat.title, isArchived = isArchived))
+                }
+            }
+        }
+        result.sortedWith(
+            compareByDescending<ChannelOption> { it.title.equals(AppPreferences.DEFAULT_CHANNEL_NAME, ignoreCase = true) }
+                .thenBy { it.title.lowercase(Locale.ROOT) }
+        )
+    }
+
+    /**
      * Resolves the target private Telegram channel:
      * 1. Saved channelId in prefs (if still accessible)
-     * 2. User-configured channel ID / @username / title
-     * 3. Existing channel named "My TeleDrive"
-     * 4. Auto-creates a new private channel named "My TeleDrive"
+     * 2. User-configured channel ID / @username
+     * 3. Loads ALL chats from Telegram server (Main + Archive) and finds existing channel
+     *    matching configured title (or "My TeleDrive"). Prevents duplicate creation on reinstall!
+     * 4. Only creates a new private channel if none exists anywhere in the account.
      */
     suspend fun ensureStorageChannel(): Pair<Long, String> = withContext(Dispatchers.IO) {
         val client = requireClient()
@@ -340,8 +407,7 @@ class TelegramClient(
         // 2. If user supplied numeric chat ID (e.g. -1001234567890)
         val numericId = target.toLongOrNull()
         if (numericId != null) {
-            val normalizedId = if (numericId < -1000000000000L || numericId > 0) numericId else numericId
-            val chat = runCatching { client.send(TdApi.GetChat(normalizedId)) }.getOrNull()
+            val chat = runCatching { client.send(TdApi.GetChat(numericId)) }.getOrNull()
                 ?: runCatching {
                     val alt = if (numericId > 0) -1000000000000L - numericId else numericId
                     client.send(TdApi.GetChat(alt))
@@ -368,25 +434,32 @@ class TelegramClient(
             }
         }
 
-        // 4. Scan user's existing chats for a channel matching desiredTitle (or "My TeleDrive" / "TeleDrive")
-        val chatsResult = runCatching {
-            client.send(TdApi.GetChats(TdApi.ChatListMain(), 200))
-        }.getOrNull()
+        // 4. Load ALL server chats (Main + Archive) so fresh installs ALWAYS find existing channel!
+        val allChannels = listAvailableChannels()
+        val exactMatches = allChannels.filter { it.title.equals(desiredTitle, ignoreCase = true) }
+        if (exactMatches.isNotEmpty()) {
+            // If duplicates ever existed, pick the one with the most recent message
+            val best = exactMatches.maxByOrNull { option ->
+                runCatching { client.send(TdApi.GetChat(option.chatId)).lastMessage?.date ?: 0 }.getOrDefault(0)
+            } ?: exactMatches.first()
+            prefs.channelId = best.chatId
+            prefs.channelTitle = best.title
+            return@withContext best.chatId to best.title
+        }
 
-        if (chatsResult != null) {
-            for (chatId in chatsResult.chatIds) {
-                val chat = runCatching { client.send(TdApi.GetChat(chatId)) }.getOrNull() ?: continue
-                val type = chat.type
-                val isChannel = type is TdApi.ChatTypeSupergroup && type.isChannel
-                if (isChannel && chat.title.equals(desiredTitle, ignoreCase = true)) {
-                    prefs.channelId = chat.id
-                    prefs.channelTitle = chat.title
-                    return@withContext chat.id to chat.title
-                }
+        // Also check fallback match if user renamed slightly or left default blank
+        if (target.isBlank()) {
+            val fallbackMatch = allChannels.firstOrNull {
+                it.title.replace(" ", "").equals("MyTeleDrive", ignoreCase = true)
+            }
+            if (fallbackMatch != null) {
+                prefs.channelId = fallbackMatch.chatId
+                prefs.channelTitle = fallbackMatch.title
+                return@withContext fallbackMatch.chatId to fallbackMatch.title
             }
         }
 
-        // 5. Auto-create a new private channel
+        // 5. Auto-create a new private channel only when genuinely missing
         val created = executeWithFloodWait("Create channel") {
             client.send(
                 TdApi.CreateNewSupergroupChat(
@@ -410,35 +483,51 @@ class TelegramClient(
     /**
      * Scans up to [maxMessages] messages from the storage channel (newest to oldest)
      * and converts every file/media message into a [TeleFile] entry.
+     * Opens the chat first so Telegram streams full server history even on a fresh install.
+     * Returns pair of (foundFiles, reachedEndOfHistory).
      */
-    suspend fun scanChannelHistory(maxMessages: Int = 1000): List<TeleFile> = withContext(Dispatchers.IO) {
+    suspend fun scanChannelHistory(maxMessages: Int = 5000): Pair<List<TeleFile>, Boolean> = withContext(Dispatchers.IO) {
         val client = requireClient()
         val (chatId, _) = ensureStorageChannel()
 
-        val found = mutableListOf<TeleFile>()
-        var fromMessageId = 0L
-        var scanned = 0
+        runCatching { client.send(TdApi.OpenChat(chatId)) }
+        try {
+            val found = mutableListOf<TeleFile>()
+            val seenIds = HashSet<Long>()
+            var fromMessageId = 0L
+            var scanned = 0
+            var reachedEnd = false
 
-        while (scanned < maxMessages) {
-            val batchSize = minOf(100, maxMessages - scanned)
-            val messages = executeWithFloodWait("Sync files") {
-                client.send(TdApi.GetChatHistory(chatId, fromMessageId, 0, batchSize, false))
-            }
-            val list = messages.messages
-            if (list.isNullOrEmpty()) break
-
-            for (msg in list) {
-                val parsed = messageToTeleFile(msg)
-                if (parsed != null) {
-                    found.add(parsed)
+            while (scanned < maxMessages) {
+                val batchSize = minOf(100, maxMessages - scanned)
+                val messages = executeWithFloodWait("Sync files") {
+                    client.send(TdApi.GetChatHistory(chatId, fromMessageId, 0, batchSize, false))
                 }
+                val list = messages.messages
+                if (list.isNullOrEmpty()) {
+                    reachedEnd = true
+                    break
+                }
+
+                for (msg in list) {
+                    if (!seenIds.add(msg.id)) continue
+                    val parsed = messageToTeleFile(msg)
+                    if (parsed != null) {
+                        found.add(parsed)
+                    }
+                }
+                scanned += list.size
+                val lastId = list.last().id
+                if (lastId == fromMessageId) {
+                    reachedEnd = true
+                    break
+                }
+                fromMessageId = lastId
             }
-            scanned += list.size
-            val lastId = list.last().id
-            if (lastId == fromMessageId) break
-            fromMessageId = lastId
+            found to reachedEnd
+        } finally {
+            runCatching { client.send(TdApi.CloseChat(chatId)) }
         }
-        found
     }
 
     private fun messageToTeleFile(msg: TdApi.Message): TeleFile? {

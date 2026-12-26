@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -18,8 +19,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
@@ -28,6 +31,7 @@ import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -80,6 +84,7 @@ fun SettingsScreen(
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showCredentialsDialog by remember { mutableStateOf(false) }
     var showEncryptionDialog by remember { mutableStateOf(false) }
+    var showChannelPicker by remember { mutableStateOf(false) }
 
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -134,8 +139,20 @@ fun SettingsScreen(
                     subtitle = buildString {
                         append(ui.channelTitle)
                         if (ui.channelId != 0L) append(" (ID: ${ui.channelId})")
+                        append("\nTap to switch or pick an existing channel")
                         if (ui.userLabel.isNotBlank()) append("\n${ui.userLabel}")
+                    },
+                    onClick = {
+                        showChannelPicker = true
+                        viewModel.loadAvailableChannels()
                     }
+                )
+                HorizontalDivider(color = TgDivider)
+                SettingsRow(
+                    icon = Icons.Rounded.CloudSync,
+                    title = if (ui.isResyncing) "Restoring files..." else "Restore / Re-sync All Files",
+                    subtitle = "Scans up to 5,000 messages from your channel",
+                    onClick = { viewModel.resyncAllFromTelegram() }
                 )
                 HorizontalDivider(color = TgDivider)
                 SettingsRow(
@@ -219,7 +236,7 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "MyTeleDrive v1.1.0 • Personal use only • No ads, no analytics, no server.",
+                text = "MyTeleDrive v1.2.0 • Personal use only • No ads, no analytics, no server.",
                 style = MaterialTheme.typography.labelSmall,
                 color = TgTextSecondary,
                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -239,6 +256,92 @@ fun SettingsScreen(
             }
             Spacer(modifier = Modifier.height(12.dp))
         }
+    }
+
+    if (showChannelPicker) {
+        AlertDialog(
+            onDismissRequest = { showChannelPicker = false },
+            containerColor = TgSurface,
+            title = { Text("Pick Storage Channel", color = TgTextPrimary) },
+            text = {
+                when {
+                    ui.isLoadingChannels -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 16.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(
+                                color = TgPrimary,
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.padding(horizontal = 8.dp))
+                            Text("Loading your Telegram channels...", color = TgTextSecondary)
+                        }
+                    }
+                    ui.availableChannels.isEmpty() -> {
+                        Text(
+                            "No channels found yet. Upload a file or tap Refresh to auto-create \"My TeleDrive\".",
+                            color = TgTextSecondary
+                        )
+                    }
+                    else -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            ui.availableChannels.forEach { option ->
+                                val isCurrent = option.chatId == ui.channelId
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            showChannelPicker = false
+                                            viewModel.selectChannel(option)
+                                        }
+                                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = option.title,
+                                            color = if (isCurrent) TgPrimary else TgTextPrimary,
+                                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                        Text(
+                                            text = buildString {
+                                                append("ID: ${option.chatId}")
+                                                if (option.isArchived) append("  •  Archived")
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TgTextSecondary
+                                        )
+                                    }
+                                    if (isCurrent) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Selected",
+                                            tint = TgPrimary
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(color = TgDivider)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showChannelPicker = false }) {
+                    Text("Close", color = TgTextSecondary)
+                }
+            }
+        )
     }
 
     if (showLogoutDialog) {

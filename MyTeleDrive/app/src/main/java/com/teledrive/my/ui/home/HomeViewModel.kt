@@ -181,15 +181,33 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 val ready = telegram.awaitReady(timeoutMs = 25_000L)
                 if (!ready) throw IllegalStateException("Telegram is not connected yet")
-                val remoteFiles = telegram.scanChannelHistory(maxMessages = 1000)
+                val (remoteFiles, reachedEnd) = telegram.scanChannelHistory(maxMessages = 5000)
                 val existingIds = dao.getAllMessageIds().toHashSet()
                 val newFiles = remoteFiles.filter { it.messageId !in existingIds }
                 if (newFiles.isNotEmpty()) {
                     dao.insertAll(newFiles)
                 }
+                // Reconcile files deleted directly inside Telegram when we scanned the full channel
+                if (reachedEnd) {
+                    val activeIds = remoteFiles.map { it.messageId }.filter { it > 0L }
+                    if (activeIds.isEmpty()) {
+                        dao.deleteAllDone()
+                    } else if (activeIds.size <= 900) {
+                        dao.deleteDoneNotIn(activeIds)
+                    } else {
+                        val activeSet = activeIds.toHashSet()
+                        val localDone = dao.getAllMessageIds().filter { it !in activeSet }
+                        for (removedId in localDone) {
+                            dao.deleteByMessageId(removedId)
+                        }
+                    }
+                }
                 prefs.hasInitialSyncCompleted = true
+                val chTitle = prefs.channelTitle.ifBlank { "My TeleDrive" }
                 if (newFiles.isNotEmpty()) {
-                    _messages.tryEmit("Synced ${newFiles.size} file(s) from Telegram")
+                    _messages.tryEmit("Restored ${newFiles.size} file(s) from \"$chTitle\"")
+                } else {
+                    _messages.tryEmit("All synced with \"$chTitle\" (${remoteFiles.size} files)")
                 }
             }.onFailure { err ->
                 _messages.tryEmit("Sync failed: ${err.message ?: "Network error"}")

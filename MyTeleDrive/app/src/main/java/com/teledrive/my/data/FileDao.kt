@@ -77,6 +77,12 @@ interface FileDao {
     @Query("DELETE FROM tele_files WHERE messageId = :messageId")
     suspend fun deleteByMessageId(messageId: Long)
 
+    @Query("DELETE FROM tele_files WHERE status = 'DONE' AND messageId > 0 AND messageId NOT IN (:activeIds)")
+    suspend fun deleteDoneNotIn(activeIds: List<Long>)
+
+    @Query("DELETE FROM tele_files WHERE status = 'DONE' AND messageId > 0")
+    suspend fun deleteAllDone()
+
     @Query("DELETE FROM tele_files")
     suspend fun deleteAll()
 }
