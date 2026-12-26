@@ -79,7 +79,7 @@ object FullBackupScanner {
         val items = mutableListOf<ScannedBackupItem>()
         val seenPaths = HashSet<String>()
 
-        fun walkDirectory(dir: File, isCustomRoot: Boolean = false) {
+        suspend fun walkDirectory(dir: File, isCustomRoot: Boolean = false) {
             if (!dir.exists() || !dir.isDirectory || !dir.canRead()) return
             val stack = ArrayDeque<File>()
             stack.add(dir)
