@@ -51,12 +51,20 @@ tasks.named("preBuild") { dependsOn("downloadTdlibAar") }
 // Values are read ONLY from environment variables (CI secrets) or the
 // git-ignored local.properties file - real secrets must never be committed.
 // When empty, the app simply shows the first-run setup form on the phone.
-val localProps = java.util.Properties().apply {
-    val f = rootProject.file("local.properties")
-    if (f.exists()) f.inputStream().use { load(it) }
+// (Parsed manually: java.util.Properties clashes with the `java` DSL extension.)
+val localProps = mutableMapOf<String, String>()
+val localPropsFile = rootProject.file("local.properties")
+if (localPropsFile.exists()) {
+    localPropsFile.readLines().forEach { line ->
+        val trimmed = line.trim()
+        if (trimmed.isNotEmpty() && !trimmed.startsWith("#")) {
+            val eq = trimmed.indexOf('=')
+            if (eq > 0) localProps[trimmed.substring(0, eq).trim()] = trimmed.substring(eq + 1).trim()
+        }
+    }
 }
 fun cfgValue(envName: String, propName: String, default: String): String =
-    System.getenv(envName)?.takeIf { it.isNotBlank() } ?: localProps.getProperty(propName, default)
+    System.getenv(envName)?.takeIf { it.isNotBlank() } ?: (localProps[propName] ?: default)
 
 val cfgApiId = cfgValue("TELEGRAM_API_ID", "telegram.apiId", "0").toIntOrNull() ?: 0
 val cfgApiHash = cfgValue("TELEGRAM_API_HASH", "telegram.apiHash", "").replace("\\", "\\\\").replace("\"", "\\\"")
