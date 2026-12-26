@@ -1,0 +1,19 @@
+# Android / Gradle
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Downloaded prebuilt TDLib AAR (fetched automatically by the downloadTdlibAar Gradle task)
+app/libs/tdlib.aar
+app/libs/*.tmp
+
+# Keystores / secrets - never commit real credentials
+*.jks
+*.keystore
+keystore.properties

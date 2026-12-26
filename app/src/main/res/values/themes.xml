@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Base theme for activities. Compose provides the actual UI/theme. -->
+    <style name="Theme.MyTeleDrive" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0E1621</item>
+        <item name="android:statusBarColor">#0E1621</item>
+        <item name="android:navigationBarColor">#0E1621</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <style name="Theme.MyTeleDrive.Share" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>
