@@ -89,3 +89,19 @@ jobs:
           name: MyTeleDrive-release-apk
           path: MyTeleDrive/app/build/outputs/apk/release/app-release.apk
           retention-days: 30
+
+      - name: Publish APKs to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0.0-myteledrive"
+          cp MyTeleDrive/app/build/outputs/apk/debug/app-debug.apk /tmp/MyTeleDrive-debug.apk
+          cp MyTeleDrive/app/build/outputs/apk/release/app-release.apk /tmp/MyTeleDrive-release.apk
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" /tmp/MyTeleDrive-debug.apk /tmp/MyTeleDrive-release.apk --clobber
+          else
+            gh release create "$TAG" /tmp/MyTeleDrive-debug.apk /tmp/MyTeleDrive-release.apk \
+              --title "MyTeleDrive v1.0.0 APK" \
+              --notes "Compiled Android APKs for MyTeleDrive (arm64-v8a, armeabi-v7a, x86_64; TDLib 1.8.72). No credentials are embedded — enter your api_id and api_hash inside the app on first launch." \
+              --target "$GITHUB_SHA"
+          fi
