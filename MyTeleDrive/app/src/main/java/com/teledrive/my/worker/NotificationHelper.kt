@@ -23,6 +23,8 @@ object NotificationHelper {
     const val NOTIF_UPLOAD_DONE = 1002
     const val NOTIF_DOWNLOAD_PROGRESS = 2001
     const val NOTIF_DOWNLOAD_DONE = 2002
+    const val NOTIF_BULK_DOWNLOAD_PROGRESS = 2003
+    const val NOTIF_BULK_DOWNLOAD_DONE = 2004
 
     fun createChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -138,6 +140,60 @@ object NotificationHelper {
             .setContentIntent(openAppIntent(context))
             .build()
         manager.notify(NOTIF_DOWNLOAD_PROGRESS, n)
+    }
+
+    fun buildBulkDownloadProgressNotification(
+        context: Context,
+        title: String,
+        subText: String,
+        progress: Int
+    ): Notification {
+        val builder = NotificationCompat.Builder(context, CHANNEL_DOWNLOADS)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(title)
+            .setContentText(subText)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openAppIntent(context))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+        if (progress in 0..100) {
+            builder.setProgress(100, progress, false)
+        } else {
+            builder.setProgress(0, 0, true)
+        }
+        return builder.build()
+    }
+
+    fun notifyBulkDownloadComplete(
+        context: Context,
+        categoryLabel: String,
+        downloaded: Int,
+        skipped: Int,
+        failed: Int,
+        savedIn: String
+    ) {
+        if (!canNotify(context)) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.cancel(NOTIF_BULK_DOWNLOAD_PROGRESS)
+        val summary = buildString {
+            append("$downloaded downloaded")
+            if (skipped > 0) append(" • $skipped already on phone")
+            if (failed > 0) append(" • $failed failed")
+        }
+        val n = NotificationCompat.Builder(context, CHANNEL_DOWNLOADS)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("Download All — $categoryLabel complete")
+            .setContentText("$summary\nSaved in $savedIn")
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$summary. Saved in $savedIn"))
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent(context))
+            .build()
+        manager.notify(NOTIF_BULK_DOWNLOAD_DONE, n)
+    }
+
+    fun cancelBulkDownloadProgress(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.cancel(NOTIF_BULK_DOWNLOAD_PROGRESS)
     }
 
     fun notifyDownloadComplete(context: Context, fileName: String, savedLocation: String) {

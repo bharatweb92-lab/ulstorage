@@ -26,11 +26,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
@@ -41,6 +44,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -52,6 +56,8 @@ import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -71,6 +77,8 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -102,6 +110,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import com.teledrive.my.data.BulkDownloadCategory
 import com.teledrive.my.data.FileCategory
 import com.teledrive.my.data.FileStatus
 import com.teledrive.my.data.FileUtils
@@ -143,7 +152,11 @@ fun HomeScreen(
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val activeUpload by viewModel.activeUpload.collectAsState()
     val activeDownload by viewModel.activeDownload.collectAsState()
+    val bulkDownload by viewModel.bulkDownload.collectAsState()
+    val allFiles by viewModel.allDoneFiles.collectAsState()
     val connectionLabel by viewModel.connectionLabel.collectAsState()
+
+    var showBulkDownloadDialog by remember { mutableStateOf(false) }
 
     var viewerFile by remember { mutableStateOf<TeleFile?>(null) }
     var selectedFile by remember { mutableStateOf<TeleFile?>(null) }
@@ -247,6 +260,13 @@ fun HomeScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showBulkDownloadDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = "Download All",
+                            tint = if (bulkDownload != null) TgPrimary else TgTextPrimary
+                        )
+                    }
                     IconButton(onClick = viewModel::syncChannelHistory) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
@@ -380,6 +400,44 @@ fun HomeScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp)
             )
 
+            // ONE-TAP Download All for the current tab (Adrive v2.1.0)
+            val tabBulkCategory = when (selectedTab) {
+                HomeTab.FILES -> BulkDownloadCategory.ALL
+                HomeTab.GALLERY -> BulkDownloadCategory.PHOTOS
+                HomeTab.VIDEOS -> BulkDownloadCategory.VIDEOS
+            }
+            val tabBulkCount = remember(allFiles, tabBulkCategory) {
+                allFiles.count { file ->
+                    file.status == FileStatus.DONE &&
+                        tabBulkCategory.matches(FileUtils.categorize(file.fileName, file.mimeType))
+                }
+            }
+            if (bulkDownload == null && tabBulkCount > 0) {
+                Button(
+                    onClick = { viewModel.startBulkDownload(tabBulkCategory) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp)
+                        .height(42.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = TgPrimary,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Download All ${tabBulkCategory.label} ($tabBulkCount)",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                }
+            }
+
             // Filter chips + cloud-restored folder chips for Files tab
             if (selectedTab == HomeTab.FILES) {
                 Row(
@@ -475,6 +533,12 @@ fun HomeScreen(
             // Active upload / download progress cards
             activeUpload?.let { UploadProgressCard(transfer = it) }
             activeDownload?.let { UploadProgressCard(transfer = it) }
+            bulkDownload?.let {
+                UploadProgressCard(
+                    transfer = it,
+                    onCancel = viewModel::cancelBulkDownload
+                )
+            }
 
             PullToRefreshBox(
                 isRefreshing = isRefreshing,
@@ -604,6 +668,24 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    // One-tap "Download All" category chooser (top-bar Download icon)
+    if (showBulkDownloadDialog) {
+        BulkDownloadDialog(
+            doneFiles = allFiles.filter { it.status == FileStatus.DONE },
+            initialCategory = when (selectedTab) {
+                HomeTab.FILES -> BulkDownloadCategory.ALL
+                HomeTab.GALLERY -> BulkDownloadCategory.PHOTOS
+                HomeTab.VIDEOS -> BulkDownloadCategory.VIDEOS
+            },
+            isBulkRunning = bulkDownload != null,
+            onDismiss = { showBulkDownloadDialog = false },
+            onStart = { category ->
+                showBulkDownloadDialog = false
+                viewModel.startBulkDownload(category)
+            }
+        )
     }
 
     // Bottom sheet for file actions
@@ -1007,6 +1089,180 @@ private fun SheetActionItem(
             .fillMaxWidth()
             .clickable(onClick = onClick)
     )
+}
+
+/**
+ * "Download All" chooser: pick a bucket (All / Photos / Videos / Audio /
+ * Documents & PDFs / ZIP,APK & Others) and everything in it downloads in
+ * one tap into its own phone folder.
+ */
+@Composable
+private fun BulkDownloadDialog(
+    doneFiles: List<TeleFile>,
+    initialCategory: BulkDownloadCategory,
+    isBulkRunning: Boolean,
+    onDismiss: () -> Unit,
+    onStart: (BulkDownloadCategory) -> Unit
+) {
+    var selected by remember(initialCategory) { mutableStateOf(initialCategory) }
+
+    val options = remember(doneFiles) {
+        BulkDownloadCategory.entries.map { category ->
+            val matched = doneFiles.filter { file ->
+                category.matches(FileUtils.categorize(file.fileName, file.mimeType))
+            }
+            Triple(category, matched.size, matched.sumOf { it.fileSize })
+        }
+    }
+    val selectedOption = options.firstOrNull { it.first == selected }
+    val selectedCount = selectedOption?.second ?: 0
+    val selectedSize = selectedOption?.third ?: 0L
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = TgSurface,
+        title = {
+            Text(
+                "Download All to Phone",
+                color = TgTextPrimary,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = if (isBulkRunning) {
+                        "A Download All is already running — cancel it from the progress card first."
+                    } else {
+                        "One tap downloads everything in the selected group from Telegram into separate folders on your phone."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TgTextSecondary
+                )
+                options.forEach { (category, count, size) ->
+                    val isSelected = selected == category
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isSelected) {
+                                TgPrimary.copy(alpha = 0.16f)
+                            } else {
+                                TgSurfaceVariant
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isBulkRunning && count > 0) { selected = category }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = isSelected,
+                                onClick = if (!isBulkRunning && count > 0) {
+                                    { selected = category }
+                                } else {
+                                    null
+                                },
+                                enabled = !isBulkRunning && count > 0,
+                                colors = RadioButtonDefaults.colors(
+                                    selectedColor = TgPrimary,
+                                    unselectedColor = TgTextSecondary
+                                )
+                            )
+                            Icon(
+                                imageVector = bulkCategoryIcon(category),
+                                contentDescription = null,
+                                tint = TgPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = category.label,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = TgTextPrimary
+                                )
+                                Text(
+                                    text = when (category) {
+                                        BulkDownloadCategory.ALL ->
+                                            "Sorted automatically into Pictures, Movies, Music, Documents & Download"
+                                        BulkDownloadCategory.PHOTOS -> "Saved to Pictures/Adrive (opens in Gallery)"
+                                        BulkDownloadCategory.VIDEOS -> "Saved to Movies/Adrive (opens in Gallery)"
+                                        BulkDownloadCategory.AUDIO -> "Saved to Music/Adrive"
+                                        BulkDownloadCategory.DOCUMENTS -> "Saved to Documents/Adrive"
+                                        BulkDownloadCategory.OTHERS -> "Saved to Download/Adrive"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TgTextSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = "$count",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = if (count > 0) TgTextPrimary else TgTextSecondary
+                                )
+                                Text(
+                                    text = FileUtils.formatSize(size),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TgTextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = "Files already on your phone are skipped automatically. " +
+                        "Original backup folders (DCIM/Camera, WhatsApp, Screenshots…) are kept inside each folder.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TgTextSecondary
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onStart(selected) },
+                enabled = !isBulkRunning && selectedCount > 0
+            ) {
+                Text(
+                    text = if (selectedCount > 0) {
+                        "Download $selectedCount file(s)"
+                    } else {
+                        "Nothing to download"
+                    },
+                    color = TgPrimary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = TgTextSecondary)
+            }
+        }
+    )
+}
+
+private fun bulkCategoryIcon(category: BulkDownloadCategory): ImageVector = when (category) {
+    BulkDownloadCategory.ALL -> Icons.Rounded.Download
+    BulkDownloadCategory.PHOTOS -> Icons.Rounded.Image
+    BulkDownloadCategory.VIDEOS -> Icons.Rounded.Videocam
+    BulkDownloadCategory.AUDIO -> Icons.Rounded.MusicNote
+    BulkDownloadCategory.DOCUMENTS -> Icons.Rounded.Description
+    BulkDownloadCategory.OTHERS -> Icons.Rounded.Archive
 }
 
 @Composable

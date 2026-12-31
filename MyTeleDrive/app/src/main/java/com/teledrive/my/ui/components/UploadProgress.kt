@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Card
@@ -45,7 +46,8 @@ data class ActiveTransfer(
 fun UploadProgressCard(
     transfer: ActiveTransfer,
     modifier: Modifier = Modifier,
-    onRetry: (() -> Unit)? = null
+    onRetry: (() -> Unit)? = null,
+    onCancel: (() -> Unit)? = null
 ) {
     val isWaiting = transfer.floodWaitSeconds > 0L
     Card(
@@ -61,7 +63,11 @@ fun UploadProgressCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(
-                    imageVector = if (isWaiting) Icons.Rounded.HourglassTop else Icons.Rounded.CloudUpload,
+                    imageVector = when {
+                        isWaiting -> Icons.Rounded.HourglassTop
+                        transfer.isDownload -> Icons.Rounded.Download
+                        else -> Icons.Rounded.CloudUpload
+                    },
                     contentDescription = null,
                     tint = if (isWaiting) TgWarning else TgPrimary,
                     modifier = Modifier.size(20.dp)
@@ -82,6 +88,11 @@ fun UploadProgressCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+                if (onCancel != null) {
+                    TextButton(onClick = onCancel) {
+                        Text("Cancel", color = TgWarning, fontWeight = FontWeight.SemiBold)
+                    }
                 }
                 if (onRetry != null) {
                     TextButton(onClick = onRetry) {

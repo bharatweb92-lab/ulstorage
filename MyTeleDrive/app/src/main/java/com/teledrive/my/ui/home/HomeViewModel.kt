@@ -16,6 +16,8 @@ import com.teledrive.my.data.FileStatus
 import com.teledrive.my.data.FileUtils
 import com.teledrive.my.data.TeleFile
 import com.teledrive.my.ui.components.ActiveTransfer
+import com.teledrive.my.data.BulkDownloadCategory
+import com.teledrive.my.worker.BulkDownloadWorker
 import com.teledrive.my.worker.NotificationHelper
 import com.teledrive.my.worker.UploadWorker
 import kotlinx.coroutines.Dispatchers
@@ -101,6 +103,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /** Every DONE backup file ignoring search — used for Download All counts. */
+    val allDoneFiles: StateFlow<List<TeleFile>> = dao.observeByStatus(FileStatus.DONE)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val totalSize: StateFlow<Long> = dao.observeTotalSize()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
@@ -138,6 +144,35 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         fileName = "$queued file(s) queued",
                         progressPercent = 0,
                         statusText = "Waiting to upload..."
+                    )
+                } else {
+                    null
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** One-tap Download All progress, driven by [BulkDownloadWorker] WorkManager info. */
+    val bulkDownload: StateFlow<ActiveTransfer?> = workManager
+        .getWorkInfosByTagFlow(BulkDownloadWorker.TAG_BULK_DOWNLOAD)
+        .map { list ->
+            val running = list.firstOrNull { it.state == WorkInfo.State.RUNNING }
+            if (running != null) {
+                val p = running.progress
+                ActiveTransfer(
+                    fileName = p.getString(BulkDownloadWorker.KEY_DISPLAY_NAME) ?: "Download All",
+                    progressPercent = p.getInt(BulkDownloadWorker.KEY_PROGRESS, 0),
+                    statusText = p.getString(BulkDownloadWorker.KEY_STATUS_TEXT) ?: "Downloading...",
+                    isDownload = true
+                )
+            } else {
+                val queued = list.count { it.state == WorkInfo.State.ENQUEUED }
+                if (queued > 0) {
+                    ActiveTransfer(
+                        fileName = "Download All",
+                        progressPercent = 0,
+                        statusText = "Waiting to download...",
+                        isDownload = true
                     )
                 } else {
                     null
@@ -407,7 +442,48 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         _messages.tryEmit("Retrying ${file.fileName}...")
     }
 
+    /**
+     * ONE-TAP Download All: downloads every DONE backup file in [category]
+     * (Photos / Videos / Audio / Documents & PDFs / ZIP,APK & Others / All)
+     * into its separate phone folder via [BulkDownloadWorker].
+     * Files already saved on the phone are skipped automatically by the worker.
+     */
+    fun startBulkDownload(category: BulkDownloadCategory) {
+        if (bulkDownload.value != null) {
+            _messages.tryEmit("Download All is already in progress")
+            return
+        }
+        if (_activeDownload.value != null) {
+            _messages.tryEmit("A single-file download is in progress — wait for it to finish")
+            return
+        }
+        val matching = allDoneFiles.value.filter { file ->
+            file.status == FileStatus.DONE &&
+                category.matches(FileUtils.categorize(file.fileName, file.mimeType))
+        }
+        if (matching.isEmpty()) {
+            _messages.tryEmit("No ${category.label.lowercase()} in your backup to download")
+            return
+        }
+        val context = getApplication<Application>()
+        BulkDownloadWorker.enqueue(context, category)
+        val totalSize = matching.sumOf { it.fileSize }
+        _messages.tryEmit(
+            "Download All started: ${matching.size} ${category.label.lowercase()} " +
+                "(${FileUtils.formatSize(totalSize)}) → ${categoryDestinationHint(category)}"
+        )
+    }
+
+    fun cancelBulkDownload() {
+        BulkDownloadWorker.cancel(getApplication())
+        _messages.tryEmit("Download All cancelled")
+    }
+
     fun downloadFile(file: TeleFile) {
+        if (bulkDownload.value != null) {
+            _messages.tryEmit("Download All is in progress — cancel it first to download one file")
+            return
+        }
         if (_activeDownload.value != null) {
             _messages.tryEmit("Another download is already in progress")
             return
@@ -563,6 +639,13 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    private fun categoryDestinationHint(category: BulkDownloadCategory): String =
+        if (category == BulkDownloadCategory.ALL) {
+            "Pictures/Adrive, Movies/Adrive, Documents/Adrive & more"
+        } else {
+            category.defaultRelativePath
+        }
 
     private suspend fun preparePossiblyDecryptedFile(
         ctx: Context,

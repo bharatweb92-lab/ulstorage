@@ -28,6 +28,46 @@ data class CopiedFileInfo(
     val mimeType: String
 )
 
+/**
+ * One-tap "Download All" buckets (Adrive v2.1.0).
+ * Each bucket maps to a separate phone folder so photos show up in Gallery,
+ * videos in Gallery/Movies, audio in Music, and documents in Documents.
+ */
+enum class BulkDownloadCategory(
+    val label: String,
+    val defaultRelativePath: String
+) {
+    ALL("All files", "Adrive"),
+    PHOTOS("Photos", "Pictures/Adrive"),
+    VIDEOS("Videos", "Movies/Adrive"),
+    AUDIO("Audio", "Music/Adrive"),
+    DOCUMENTS("Documents & PDFs", "Documents/Adrive"),
+    OTHERS("ZIP, APK & Others", "Download/Adrive");
+
+    fun matches(category: FileCategory): Boolean = when (this) {
+        ALL -> true
+        PHOTOS -> category == FileCategory.PHOTO
+        VIDEOS -> category == FileCategory.VIDEO
+        AUDIO -> category == FileCategory.AUDIO
+        DOCUMENTS -> category == FileCategory.PDF || category == FileCategory.DOCUMENT
+        OTHERS -> category == FileCategory.ZIP || category == FileCategory.APK ||
+            category == FileCategory.OTHER
+    }
+
+    companion object {
+        fun fromName(name: String?): BulkDownloadCategory =
+            entries.firstOrNull { it.name == name } ?: ALL
+
+        fun forFileCategory(category: FileCategory): BulkDownloadCategory = when (category) {
+            FileCategory.PHOTO -> PHOTOS
+            FileCategory.VIDEO -> VIDEOS
+            FileCategory.AUDIO -> AUDIO
+            FileCategory.PDF, FileCategory.DOCUMENT -> DOCUMENTS
+            else -> OTHERS
+        }
+    }
+}
+
 object FileUtils {
 
     fun formatSize(bytes: Long): String {
@@ -203,6 +243,189 @@ object FileUtils {
                 }
             }
             dest.absolutePath
+        }
+    }
+
+    /**
+     * Destination folder (MediaStore RELATIVE_PATH) for a bulk download.
+     * Photos -> Pictures/Adrive, Videos -> Movies/Adrive, Audio -> Music/Adrive,
+     * Docs/PDFs -> Documents/Adrive, everything else -> Download/Adrive.
+     * The original backup folder (from the [folder:...] Telegram caption tag) is
+     * preserved as a sub-folder so a whole-phone restore keeps its structure,
+     * e.g. a DCIM/Camera photo lands in Pictures/Adrive/DCIM/Camera.
+     */
+    fun bulkRelativePath(fileName: String, mimeType: String, folderName: String): String {
+        val category = categorize(fileName, mimeType)
+        val base = BulkDownloadCategory.forFileCategory(category).defaultRelativePath
+        if (folderName.isBlank()) return base
+
+        // Strip a leading root that matches the base collection ("Pictures/..." etc.)
+        val rootToStrip = base.substringBefore('/')
+        var segments = folderName.replace('\\', '/').split('/')
+            .map { sanitizeFolderSegment(it) }
+            .filter { it.isNotBlank() }
+        if (segments.isNotEmpty() && segments.first().equals(rootToStrip, ignoreCase = true)) {
+            segments = segments.drop(1)
+        }
+        if (segments.isEmpty()) return base
+        return (listOf(base) + segments.take(3)).joinToString("/")
+    }
+
+    private fun sanitizeFolderSegment(raw: String): String {
+        val clean = sanitizeFileName(raw.trim())
+        return if (clean == "." || clean == "..") "" else clean.take(60)
+    }
+
+    /** MediaStore collection that owns files under [relativePath]. */
+    private fun collectionForRelativePath(relativePath: String): Uri {
+        val first = relativePath.substringBefore('/').lowercase(Locale.ROOT)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            when (first) {
+                "pictures" -> MediaStore.Images.EXTERNAL_CONTENT_URI
+                "movies" -> MediaStore.Video.EXTERNAL_CONTENT_URI
+                "music" -> MediaStore.Audio.EXTERNAL_CONTENT_URI
+                "download", "downloads" -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                // Documents (and any generic folder) go through the Files collection
+                else -> MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            MediaStore.Files.getContentUri("external")
+        }
+    }
+
+    private fun normalizeRelativePath(path: String?): String =
+        path?.trim()?.trim('/').orEmpty()
+
+    /**
+     * True when a file with this name already exists on the phone in [relativePath]
+     * (and, when [expectedSize] > 0, with the same size). Used by Download All so
+     * re-tapping "Download All Photos" instantly skips files already saved.
+     */
+    fun existsInPhoneStorage(
+        context: Context,
+        relativePath: String,
+        displayName: String,
+        expectedSize: Long = 0L
+    ): Boolean {
+        val safeName = sanitizeFileName(displayName)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            @Suppress("DEPRECATION")
+            val dir = File(Environment.getExternalStorageDirectory(), relativePath)
+            val candidate = File(dir, safeName)
+            return candidate.exists() &&
+                (expectedSize <= 0L || candidate.length() == expectedSize)
+        }
+        return runCatching {
+            val collection = collectionForRelativePath(relativePath)
+            val projection = arrayOf(
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.RELATIVE_PATH
+            )
+            context.contentResolver.query(
+                collection, projection,
+                "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+                arrayOf(safeName), null
+            )?.use { cursor ->
+                val nameIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                val sizeIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+                val relIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
+                while (cursor.moveToNext()) {
+                    if (!normalizeRelativePath(cursor.getString(relIdx))
+                            .equals(relativePath.trim('/'), ignoreCase = true)
+                    ) continue
+                    if (expectedSize <= 0L || cursor.getLong(sizeIdx) == expectedSize) return true
+                }
+                false
+            } ?: false
+        }.getOrDefault(false)
+    }
+
+    private fun existingNamesInFolder(
+        context: Context,
+        collection: Uri,
+        relativePath: String
+    ): Set<String> {
+        val names = mutableSetOf<String>()
+        runCatching {
+            context.contentResolver.query(
+                collection,
+                arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
+                arrayOf(relativePath.trim('/') + "/"), null
+            )?.use { cursor ->
+                val idx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                while (cursor.moveToNext()) {
+                    cursor.getString(idx)?.let { names.add(it) }
+                }
+            }
+        }
+        return names
+    }
+
+    private fun uniqueDisplayName(desired: String, existing: Set<String>): String {
+        if (desired !in existing) return desired
+        val dot = desired.lastIndexOf('.')
+        val base = if (dot > 0) desired.substring(0, dot) else desired
+        val ext = if (dot > 0) desired.substring(dot) else ""
+        var i = 1
+        while (true) {
+            val candidate = "$base ($i)$ext"
+            if (candidate !in existing) return candidate
+            i++
+        }
+    }
+
+    /**
+     * Saves [sourceFile] into phone storage under [relativePath]
+     * (e.g. "Pictures/Adrive/DCIM/Camera"). Returns the user-friendly location
+     * such as "Pictures/Adrive/DCIM/Camera/IMG_1.jpg".
+     */
+    fun saveToFolder(
+        context: Context,
+        sourceFile: File,
+        fileName: String,
+        mimeType: String,
+        relativePath: String
+    ): String {
+        val safeName = sanitizeFileName(fileName)
+        val mime = mimeType.ifBlank { guessMimeTypeFromName(safeName) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val collection = collectionForRelativePath(relativePath)
+            val finalName = uniqueDisplayName(
+                safeName,
+                existingNamesInFolder(context, collection, relativePath)
+            )
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, finalName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath.trim('/'))
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val itemUri = resolver.insert(collection, values)
+                ?: throw IllegalStateException("Could not create file in $relativePath")
+            resolver.openOutputStream(itemUri)?.use { out ->
+                FileInputStream(sourceFile).use { inp ->
+                    inp.copyTo(out, bufferSize = 64 * 1024)
+                }
+            } ?: throw IllegalStateException("Could not open output stream for $finalName")
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(itemUri, values, null, null)
+            "${relativePath.trim('/')}/$finalName"
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = File(Environment.getExternalStorageDirectory(), relativePath)
+                .apply { mkdirs() }
+            val dest = uniqueFile(dir, safeName)
+            FileInputStream(sourceFile).use { inp ->
+                FileOutputStream(dest).use { out ->
+                    inp.copyTo(out, bufferSize = 64 * 1024)
+                }
+            }
+            "${relativePath.trim('/')}/${dest.name}"
         }
     }
 

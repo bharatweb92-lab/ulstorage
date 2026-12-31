@@ -410,7 +410,7 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "Adrive v2.0.0 • Personal use only • No ads, no analytics, no server.",
+                text = "Adrive v2.1.0 • Personal use only • No ads, no analytics, no server.",
                 style = MaterialTheme.typography.labelSmall,
                 color = TgTextSecondary,
                 modifier = Modifier.padding(horizontal = 4.dp)

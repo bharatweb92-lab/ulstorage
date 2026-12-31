@@ -92,14 +92,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v2.0.0-adrive"
+          TAG="v2.1.0-adrive"
           cp MyTeleDrive/app/build/outputs/apk/debug/app-debug.apk /tmp/Adrive-debug.apk
           cp MyTeleDrive/app/build/outputs/apk/release/app-release.apk /tmp/Adrive-release.apk
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" /tmp/Adrive-debug.apk /tmp/Adrive-release.apk --clobber 2>&1 || { echo "::error::Release upload failed"; exit 1; }
           else
             gh release create "$TAG" /tmp/Adrive-debug.apk /tmp/Adrive-release.apk \
-              --title "Adrive v2.0.0" \
-              --notes "Rebranded to Adrive v2.0.0! Includes ultra-fast 2-tier Gallery & Video thumbnails, fixed Google-Photos-style swipe-to-slide & zoomable image pager (beyondViewportPageCount=2), Full-Phone Backup with MANAGE_EXTERNAL_STORAGE, category toggles, dry-run Scan Preview with folder exclusions, cloud folder tags that survive reinstall, Pause/Resume, Charging-Only, and Made by Avinash Kumar credit." \
+              --title "Adrive v2.1.0" \
+              --notes "Adrive v2.1.0 adds one-tap Download All: tap Download All Photos/Videos/Files (or the top-bar download icon) and every backup file in that group downloads at once into separate phone folders — Photos to Pictures/Adrive, Videos to Movies/Adrive, Audio to Music/Adrive, Documents & PDFs to Documents/Adrive, ZIP/APK/Others to Download/Adrive — with original backup folders preserved inside, overall progress with Cancel, completion notification, and automatic skip of files already on your phone. Includes all v2.0.0 features: ultra-fast 2-tier Gallery thumbnails, swipe gallery, Full-Phone Backup, and Made by Avinash Kumar credit." \
               --target "$GITHUB_SHA" 2>&1 || { echo "::error::Release create failed"; exit 1; }
           fi

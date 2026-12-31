@@ -25,6 +25,7 @@ No server. No VPS. No Firebase. No Bot API 20 MB limit. No ads or analytics.
 - **Sequential upload queue** with Foreground Service notification, real-time progress bar, retry on failure, and **FloodWait countdown + auto-retry**
 - **Auto-Backup Folder** (SAF `OpenDocumentTree`) — checks every 15 min via WorkManager and on app open; **WiFi-Only toggle** (ON by default); skips duplicates
 - **Download to `Downloads/MyTeleDrive`** with completion notification
+- **One-tap Download All (v2.1.0)** — tap **Download All Photos / Videos / Files** (or the top-bar download icon) and every backup file in that group downloads at once into separate phone folders: Photos → `Pictures/Adrive`, Videos → `Movies/Adrive`, Audio → `Music/Adrive`, Documents & PDFs → `Documents/Adrive`, ZIP/APK/Others → `Download/Adrive`. Original backup folders are preserved inside, progress + Cancel are shown, and files already on your phone are skipped automatically
 - **Delete from Telegram channel** + local DB (with confirmation dialog)
 - **Share files out** to other apps via `FileProvider`
 - **V2 Bonus: Optional AES-256-GCM encryption** (chunked/streaming, files stored as `.enc` in Telegram)
@@ -68,6 +69,15 @@ For security, **no credentials are hardcoded in this public repository**. You ha
 2. Enter the verification code sent to your Telegram app or SMS.
 3. If you have Two-Step Verification enabled, enter your 2FA password.
 4. Your session is saved on-device — you won't need to log in again unless you tap **Settings → Logout**.
+
+---
+
+## How to Use Download All (Restore to Phone)
+
+1. Open **Gallery** and tap **Download All Photos** — every uploaded picture downloads in one tap to `Pictures/Adrive` and appears in your Gallery app. Same idea in **Videos** (`Movies/Adrive`) and **Files** tab (**Download All Files** sorts everything automatically).
+2. Tap the **download icon** in the top bar to pick a specific group instead: All files, Photos, Videos, Audio, Documents & PDFs, or ZIP/APK & Others — each group shows its file count, total size, and destination folder.
+3. Watch overall progress (`12/120 files • size • current file`) on the progress card or notification shade; tap **Cancel** anytime. A completion notification summarizes downloaded / already-on-phone / failed counts.
+4. Files already present in the destination folder (same name + size) are **skipped**, so tapping Download All again only fetches what's missing. Original folders from Full-Phone Backup are kept as sub-folders (e.g. `Pictures/Adrive/DCIM/Camera/...`).
 
 ---
 

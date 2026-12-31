@@ -26,6 +26,10 @@ interface FileDao {
     @Query("SELECT * FROM tele_files WHERE status = :status ORDER BY uploadDate DESC")
     fun observeByStatus(status: String): Flow<List<TeleFile>>
 
+    /** One-shot snapshot of every cloud-backup file (used by Download All worker). */
+    @Query("SELECT * FROM tele_files WHERE status = 'DONE' ORDER BY uploadDate DESC, id DESC")
+    suspend fun getAllDone(): List<TeleFile>
+
     @Query("SELECT * FROM tele_files WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): TeleFile?
 
