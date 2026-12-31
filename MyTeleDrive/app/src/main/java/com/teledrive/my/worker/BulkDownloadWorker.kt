@@ -19,6 +19,7 @@ import com.teledrive.my.data.FileUtils
 import com.teledrive.my.data.TeleFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -98,7 +99,7 @@ class BulkDownloadWorker(
             setForeground(createForegroundInfo("Download All — $label", 0, "Starting 0/$totalCount files..."))
 
             for ((index, file) in targets.withIndex()) {
-                ensureActive()
+                currentCoroutineContext().ensureActive()
                 val fileNumber = index + 1
                 val displayName = outputFileName(file)
                 val relativePath = FileUtils.bulkRelativePath(file.fileName, file.mimeType, file.folderName)
@@ -155,7 +156,7 @@ class BulkDownloadWorker(
                             }
                         }
                     )
-                    ensureActive()
+                    currentCoroutineContext().ensureActive()
                     dao.updateLocalPath(file.id, downloadedFile.absolutePath)
 
                     // --- Decrypt if needed, then save into the categorized folder

@@ -281,9 +281,9 @@ object FileUtils {
         val first = relativePath.substringBefore('/').lowercase(Locale.ROOT)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             when (first) {
-                "pictures" -> MediaStore.Images.EXTERNAL_CONTENT_URI
-                "movies" -> MediaStore.Video.EXTERNAL_CONTENT_URI
-                "music" -> MediaStore.Audio.EXTERNAL_CONTENT_URI
+                "pictures" -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                "movies" -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                "music" -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
                 "download", "downloads" -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
                 // Documents (and any generic folder) go through the Files collection
                 else -> MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -391,7 +391,7 @@ object FileUtils {
     ): String {
         val safeName = sanitizeFileName(fileName)
         val mime = mimeType.ifBlank { guessMimeTypeFromName(safeName) }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val collection = collectionForRelativePath(relativePath)
             val finalName = uniqueDisplayName(
                 safeName,
